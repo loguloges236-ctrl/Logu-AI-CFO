@@ -2,6 +2,7 @@
 import * as St from './lib/store.js';
 import { computeAll, chatReply, upcomingNotes } from './lib/compute.js';
 import { parseStatementRows, parsePdfLines, toTxns } from './lib/statement.js';
+import { parseReceipt, parseNoteLines } from './lib/receipt.js';
 import { monthSummary, fmt as fmtI } from './lib/calc.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -148,11 +149,12 @@ async function home() {
   <div class="grid3" style="margin-top:10px"><div class="stat"><div class="l">Personal</div><div class="v">${money(nw.byArea.personal)}</div></div><div class="stat"><div class="l">Business</div><div class="v">${money(nw.byArea.business)}</div></div><div class="stat"><div class="l">Trading</div><div class="v">${money(nw.byArea.trading)}</div></div></div></div>
   <h2>இந்த மாசம் (${m.month})</h2><div class="grid3">${card('personal', 'Personal')}${card('business', 'Business')}${card('trading', 'Trading')}</div>
   <div class="card" style="margin-top:8px"><div class="row"><span class="grow">வந்தது</span><b class="pos">${money(m.total.in)}</b></div><div class="row"><span class="grow">போனது</span><b class="neg">${money(m.total.out)}</b></div><div class="row"><span class="grow">மிச்சம்</span><b class="${cls(m.total.net)}">${money(m.total.net)}</b></div></div>
+  <button style="width:100%;margin-bottom:10px" ${act(() => $('#photofile').click())}>📸 Bill / Receipt / கை எழுத்து குறிப்பு photo</button><input type="file" id="photofile" accept="image/*" style="display:none">
   <details class="card" open><summary>➕ வரவு / செலவு சேர்க்க</summary>${form([
     { k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA },
     { k: 'amount', label: 'தொகை', type: 'number', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: CUR },
     { k: 'category', label: 'Category', ph: 'food / fuel / rent' }, { k: 'date', label: 'Date', type: 'date' }, { k: 'note', label: 'Note', full: true }], saveTo('txns'))}</details>
-  <h2>சமீபத்திய entries</h2><div class="card">${tx.slice(0, 40).map((t) => `<div class="row"><div class="grow"><div class="t">${esc(t.note || t.category || '-')}</div><div class="muted small">#${t.id} • ${t.date} • ${t.area} • ${t.source}${t.account ? ' • ' + esc((St.S.data.assets.find((a) => a.id === t.account) || {}).name || '') : ''}</div></div><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${t.currency === 'QAR' ? 'QAR ' + fmt(t.amount) : '₹' + fmt(t.amount)}</b>${del('txns', t.id)}</div>`).join('') || '<div class="muted">இன்னும் entry இல்லை</div>'}</div>`;
+  <h2>சமீபத்திய entries</h2><div class="card">${tx.slice(0, 40).map((t) => `<div class="row"><div class="grow"><div class="t">${esc(t.note || t.category || '-')}</div><div class="muted small">#${t.id} • ${t.date} • ${t.area} • ${t.source}${t.account ? ' • ' + esc((St.S.data.assets.find((a) => a.id === t.account) || {}).name || '') : ''}</div></div><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${t.currency === 'QAR' ? 'QAR ' + fmt(t.amount) : '₹' + fmt(t.amount)}</b><button class="x" ${act(() => editTxn(t.id))}>✏️</button>${del('txns', t.id)}</div>`).join('') || '<div class="muted">இன்னும் entry இல்லை</div>'}</div>`;
 }
 
 // ---------- PLAN (Feature 2 + 4) ----------
@@ -360,6 +362,54 @@ async function downloadBackup() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `logu-cfo-backup-${today()}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   toast('🔐 Encrypted backup download ஆச்சு');
 }
+
+// ---------- bottom sheet ----------
+function sheet(title, inner) {
+  let ov = $('#sheet'); if (!ov) { ov = document.createElement('div'); ov.id = 'sheet'; document.body.appendChild(ov); }
+  ov.innerHTML = `<div class="sheetin"><div class="row" style="border:0"><b class="grow">${title}</b><button class="sec" ${act(closeSheet)}>மூடு</button></div>${inner}</div>`;
+  return ov;
+}
+function closeSheet() { const ov = $('#sheet'); if (ov) ov.remove(); }
+
+// edit an entry — changing the Area teaches the app this shop/person
+function editTxn(id) {
+  const t = St.S.data.txns.find((x) => x.id === id); if (!t) return; const oldArea = t.area;
+  sheet('✏️ Entry மாற்று', `${form([{ k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']], val: t.kind }, { k: 'area', label: 'Area', type: 'select', opts: AREA, val: t.area }, { k: 'amount', label: 'தொகை', type: 'number', val: t.amount }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: t.currency }, { k: 'category', label: 'Category', val: t.category }, { k: 'date', label: 'Date', type: 'date', val: t.date }, { k: 'note', label: 'Note', val: t.note, full: true }], async (d) => { await St.update('txns', id, d); closeSheet(); toast(d.area !== oldArea ? '✅ Saved — இனி இந்த பெயருக்கு ' + d.area + ' தானா போடுவேன்' : '✅ Saved'); await refresh(); })}`);
+}
+
+// ---------- photo: bill / receipt / handwritten note → entries (OCR on this phone) ----------
+let tessWorker = null;
+async function shrink(file, max = 1800) {
+  const img = await createImageBitmap(file); const k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.3)'; g.drawImage(img, 0, 0, c.width, c.height);
+  return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.92));
+}
+async function ocr(file, onp) {
+  await loadScript('/vendor/tess/tesseract.min.js');
+  if (!tessWorker) tessWorker = await window.Tesseract.createWorker(['eng', 'tam'], 1, { workerPath: '/vendor/tess/worker.min.js', corePath: '/vendor/tess/', langPath: '/vendor/tess/lang', workerBlobURL: false, gzip: true, logger: (m) => m.progress && onp(m.status, m.progress) });
+  const { data } = await tessWorker.recognize(await shrink(file));
+  return data.text || '';
+}
+function photoResult(text) {
+  const r = parseReceipt(text); const lines = parseNoteLines(text);
+  const guess = St.ruleArea(r.merchant) || 'personal';
+  sheet('📸 Photo-ல இருந்து', `
+  <div class="seg"><button ${act(() => { $('#pbill').style.display = ''; $('#plist').style.display = 'none'; })}>🧾 Bill (ஒரு entry)</button><button class="sec" ${act(() => { $('#pbill').style.display = 'none'; $('#plist').style.display = ''; })}>📝 குறிப்பு list (${lines.length})</button></div>
+  <div id="pbill">${form([{ k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA, val: guess }, { k: 'amount', label: 'தொகை (சரி பாருங்க)', type: 'number', val: r.amount ?? '', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: r.currency }, { k: 'category', label: 'Category', val: r.category }, { k: 'date', label: 'Date', type: 'date', val: r.date || today() }, { k: 'note', label: 'கடை / விவரம்', val: r.merchant, full: true }], async (d) => { await St.add('txns', d, { source: 'photo' }); closeSheet(); toast('✅ Bill entry சேர்ந்தது'); await refresh(); }, '✅ Save')}</div>
+  <div id="plist" style="display:none">${lines.length ? lines.map((e, i) => `<label class="row"><input type="checkbox" data-i="${i}" checked style="width:auto"><span class="grow">${esc(e.line)}<div class="muted small">${e.kind === 'in' ? 'வரவு' : 'செலவு'} • ${St.ruleArea(e.note) || e.area}</div></span><b>${e.currency === 'QAR' ? 'QAR ' : '₹'}${fmt(e.amount)}</b></label>`).join('') + `<button style="width:100%;margin-top:8px" ${act(async () => { const sel = [...document.querySelectorAll('#plist input[type=checkbox]')].filter((c) => c.checked).map((c) => lines[+c.dataset.i]); for (const e of sel) await St.add('txns', { kind: e.kind, area: e.area, amount: e.amount, currency: e.currency, category: e.category, note: e.note || e.line }, { source: 'photo' }); closeSheet(); toast(`✅ ${sel.length} entries சேர்ந்தது`); await refresh(); })}>✅ Select பண்ணதை Save</button>` : '<div class="muted">தொகை உள்ள வரி எதுவும் கிடைக்கல</div>'}</div>
+  <details><summary>படிச்ச text (திருத்தலாம்)</summary><textarea id="ocrtext" rows="8">${esc(text)}</textarea><button class="sec" style="width:100%;margin-top:6px" ${act(() => photoResult($('#ocrtext').value))}>🔄 திருத்தின text-ல இருந்து மறுபடி கணக்கு</button></details>
+  <div class="muted small" style="margin-top:6px">Photo இந்த phone-லயே படிக்கப்படுது — server-க்கு போகாது. கை எழுத்து சரியா படிக்காம போகலாம்; Save-க்கு முன்னாடி தொகையை சரி பாருங்க.</div>`);
+}
+document.addEventListener('change', async (e) => {
+  if (e.target.id !== 'photofile' || !e.target.files[0]) return;
+  const file = e.target.files[0]; e.target.value = '';
+  sheet('📸 படிக்குது…', '<div id="ocrp" class="muted">தயாராகுது… (முதல் தடவை OCR files download ஆகும், கொஞ்சம் நேரம் ஆகும்)</div><div class="bar" style="margin-top:8px"><i id="ocrbar" style="width:0%"></i></div>');
+  try {
+    const text = await ocr(file, (st, pr) => { const b = $('#ocrbar'); if (b) b.style.width = Math.round(pr * 100) + '%'; const p = $('#ocrp'); if (p) p.textContent = (st.includes('recogn') ? 'படிக்குது' : 'தயாராகுது') + '… ' + Math.round(pr * 100) + '%'; });
+    photoResult(text);
+  } catch (err) { sheet('📸 Photo', `<div class="alert red">❌ ${esc(err.message || String(err))}</div>`); }
+});
 
 // ---------- monthly / yearly report (print → PDF) ----------
 function showReport(kind) {

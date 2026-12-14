@@ -151,9 +151,14 @@ const fxNow = () => (S.fxRows.length ? S.fxRows[0].qar_inr : { ...C.DEFAULT_PREF
 const nextId = (t) => { const n = (S.data.meta.next[t] || (S.data[t].reduce((m, r) => Math.max(m, r.id), 0))) + 1; S.data.meta.next[t] = n; return n; };
 function pushRow(t, row, dirty, extra = {}) { row = { id: nextId(t), ...row, ...extra }; S.data[t].push(row); dirty.push(blobName(t, row), 'meta'); return row; }
 
+// learned "this shop / person = this area" rules (kept inside the encrypted meta blob)
+const ruleKey = (note) => String(note || '').toLowerCase().replace(/[^a-z\u0B80-\u0BFF ]/g, ' ').trim().split(/\s+/).filter((w) => w.length > 1 && !['vpa', 'upi', 'to', 'at', 'from', 'by', 'the'].includes(w)).slice(0, 2).join(' ');
+export const ruleArea = (note) => { const k = ruleKey(note); return k ? (S.data.meta.rules || {})[k] : undefined; };
+function learnArea(note, area) { const k = ruleKey(note); if (!k) return false; S.data.meta.rules = { ...(S.data.meta.rules || {}), [k]: area }; return true; }
+
 export async function add(t, body, opts = {}) {
   const row = clean(t, body); const dirty = [];
-  if (t === 'txns') { row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); row.source = opts.source || 'manual'; }
+  if (t === 'txns') { row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); row.source = opts.source || 'manual'; if (row.source !== 'manual' && !row.account) { const ra = ruleArea(row.note); if (ra) row.area = ra; } }
   if (t === 'goals') row.created = todayQ();
   if (t === 'trades') row.source = 'manual';
   if (t === 'stock_moves') {
@@ -167,9 +172,10 @@ export async function add(t, body, opts = {}) {
 }
 export async function update(t, id, body) {
   const row = S.data[t].find((r) => r.id === Number(id)); if (!row) throw new Error('இல்லை');
-  const before = blobName(t, row); Object.assign(row, clean(t, body, true));
-  if (t === 'txns') row.amount_inr = C.toInr(row.amount, row.currency, fxNow());
-  await save([before, blobName(t, row)]);
+  const before = blobName(t, row); const oldArea = row.area; Object.assign(row, clean(t, body, true));
+  const extra = [];
+  if (t === 'txns') { row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); if (body.area && body.area !== oldArea && learnArea(row.note, body.area)) extra.push('meta'); }
+  await save([before, blobName(t, row), ...extra]);
 }
 export async function remove(t, id) {
   const i = S.data[t].findIndex((r) => r.id === Number(id)); if (i < 0) return;

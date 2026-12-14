@@ -147,3 +147,11 @@ test('sms account + balance extraction', () => {
   s = parseBankSms('Purchase of QAR 45.50 at WOQOD with card ending 4321');
   assert.equal(s.last4, '4321'); assert.equal(s.balance, null);
 });
+
+import { parseReceipt, parseNoteLines } from '../public/lib/receipt.js';
+test('receipt + handwritten note parsing', () => {
+  const r = parseReceipt('LULU HYPERMARKET\nDoha Qatar\nDate: 14/12/2026\nMilk 2 x 6.50 13.00\nBread 4.25\nSub Total 17.25\nTOTAL QAR 17.25\nCash 20.00');
+  assert.equal(r.amount, 17.25); assert.equal(r.date, '2026-12-14'); assert.equal(r.merchant, 'LULU HYPERMARKET'); assert.equal(r.currency, 'QAR');
+  const n = parseNoteLines('14/12\npetrol 200\nsales 25000\nபால் 50');
+  assert.deepEqual(n.map((x) => [x.amount, x.kind, x.area]), [[200, 'out', 'personal'], [25000, 'in', 'business'], [50, 'out', 'personal']]);
+});

@@ -1,3 +1,4 @@
 Third-party libraries (Apache-2.0):
 - pdf.js (Mozilla) — pdf.min.mjs, pdf.worker.min.mjs
 - SheetJS Community Edition 0.18.5 — xlsx.full.min.js
+- Tesseract.js 5 + tesseract.js-core + eng/tam traineddata (Apache-2.0)

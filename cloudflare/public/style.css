@@ -56,3 +56,6 @@ svg.spark{width:100%;height:60px}
 #report h1{font-size:20px;margin:4px 0}#report h2{color:#0b6b52;margin:2px 0 8px}#report h3{font-size:15px;margin:16px 0 6px;color:#0b6b52}
 #report table{font-size:13px}#report th,#report td{border-bottom:1px solid #ddd;color:#111}#report .muted{color:#666}
 @media print{body.reporting>*:not(#report){display:none!important}#report{position:static;padding:0}#report .repbar{display:none}body{background:#fff}}
+
+#sheet{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.55);display:flex;align-items:flex-end}
+#sheet .sheetin{background:var(--card);width:100%;max-height:88vh;overflow:auto;border-radius:18px 18px 0 0;padding:14px 14px calc(20px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
