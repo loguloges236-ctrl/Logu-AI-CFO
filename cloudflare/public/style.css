@@ -37,7 +37,7 @@ nav{position:fixed;bottom:0;left:0;right:0;z-index:6;display:flex;background:rgb
 nav a{flex:1;text-align:center;padding:8px 0 6px;color:var(--mut);text-decoration:none;font-size:11px}
 nav a b{display:block;font-size:20px;font-weight:400}
 nav a.on{color:var(--acc)}
-#chatbtn{position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:7;width:56px;height:56px;border-radius:50%;font-size:24px;padding:0;box-shadow:0 6px 20px rgba(0,0,0,.4)}
+#chatbtn{touch-action:none;user-select:none;-webkit-user-select:none;position:fixed;right:16px;bottom:calc(86px + env(safe-area-inset-bottom));z-index:7;width:56px;height:56px;border-radius:50%;font-size:24px;padding:0;box-shadow:0 6px 20px rgba(0,0,0,.4)}
 #chat{position:fixed;inset:0;z-index:9;background:var(--bg);display:none;flex-direction:column;padding-top:env(safe-area-inset-top)}
 #chat.on{display:flex}
 #chat .msgs{flex:1;overflow:auto;padding:12px}

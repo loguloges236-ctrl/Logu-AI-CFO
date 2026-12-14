@@ -80,10 +80,11 @@ const TABS = [['home', '🏠', 'முகப்பு'], ['plan', '🧭', 'Plan'
 function shell() {
   $('#app').innerHTML = `<header><img src="/apple-touch-icon.png" alt=""><h1>Logu AI CFO</h1><button ${act(() => { CUR = CUR === 'INR' ? 'QAR' : 'INR'; store.set('cur', CUR); render(); })} id="curbtn"></button><button ${act(async () => { await St.loadAll(); await St.processInbox(); await refresh(); toast('Updated'); })}>↻</button><button ${act(() => { St.lock(); showLogin('🔒 Locked'); })}>🔒</button></header>
   <main id="main"></main>
-  <button id="chatbtn" ${act(openChat)}>💬</button>
+  <button id="chatbtn">💬</button>
   <div id="chat"><header><h1>Logu CFO Chat</h1><button ${act(() => $('#chat').classList.remove('on'))}>மூடு</button></header><div class="msgs" id="msgs"></div>
   <form id="chatf"><input id="chatin" placeholder='"petrol 50 QAR" / "help"' autocomplete="off"><button>➤</button></form></div>
   <nav>${TABS.map(([k, i, l]) => `<a href="#${k}" data-tab="${k}"><b>${i}</b>${l}</a>`).join('')}</nav>`;
+  makeDraggable($('#chatbtn'));
   $('#chatf').addEventListener('submit', async (e) => {
     e.preventDefault(); const v = $('#chatin').value.trim(); if (!v) return; $('#chatin').value = ''; say(v, 'me');
     try {
@@ -97,6 +98,21 @@ function shell() {
       else say(r.reply, 'bot');
     } catch (err) { say('❌ ' + err.message, 'bot'); }
   });
+}
+// draggable chat bubble: drag anywhere, tap to open; position remembered on this device
+function makeDraggable(btn) {
+  const size = 56; const clamp = (v, max) => Math.max(8, Math.min(max - size - 8, v));
+  const place = (x, y) => { btn.style.left = clamp(x, innerWidth) + 'px'; btn.style.top = clamp(y, innerHeight) + 'px'; btn.style.right = 'auto'; btn.style.bottom = 'auto'; };
+  try { const p = JSON.parse(store.get('chatpos', 'null')); if (p) place(p.x * innerWidth, p.y * innerHeight); } catch { /* default spot */ }
+  let start = null; let moved = false;
+  btn.addEventListener('pointerdown', (e) => { const r = btn.getBoundingClientRect(); start = { dx: e.clientX - r.left, dy: e.clientY - r.top, x: e.clientX, y: e.clientY }; moved = false; btn.setPointerCapture(e.pointerId); });
+  btn.addEventListener('pointermove', (e) => { if (!start) return; if (Math.abs(e.clientX - start.x) + Math.abs(e.clientY - start.y) > 8) moved = true; if (moved) { e.preventDefault(); place(e.clientX - start.dx, e.clientY - start.dy); } });
+  btn.addEventListener('pointerup', () => {
+    if (!start) return; start = null;
+    if (moved) { const r = btn.getBoundingClientRect(); store.set('chatpos', JSON.stringify({ x: r.left / innerWidth, y: r.top / innerHeight })); }
+    else openChat();
+  });
+  btn.addEventListener('pointercancel', () => { start = null; });
 }
 function say(t, who) { const d = document.createElement('div'); d.className = 'm ' + who; d.textContent = t; $('#msgs').appendChild(d); $('#msgs').scrollTop = 1e9; }
 function openChat() { $('#chat').classList.add('on'); if (!$('#msgs').children.length) say('வணக்கம் Boss 🙏 என்ன வேணும்? "help" type பண்ணுங்க.', 'bot'); setTimeout(() => $('#chatin').focus(), 50); }

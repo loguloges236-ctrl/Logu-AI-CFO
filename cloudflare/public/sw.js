@@ -1,5 +1,5 @@
 // Logu CFO service worker: offline app shell + push notifications
-const CACHE = 'logu-cfo-v3';
+const CACHE = 'logu-cfo-v4';
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest', '/icon-192.png', '/apple-touch-icon.png', '/lib/calc.js', '/lib/text.js', '/lib/zk.js', '/lib/store.js', '/lib/compute.js'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
