@@ -315,7 +315,7 @@ export function buildAlerts(ctx) {
   const gd = daysBetween(today, tax.gst_month.due);
   if (gd >= 0 && gd <= 3 && tax.gst_month.output > 0) A.push({ level: 'yellow', key: `gst:${tax.gst_month.due}`, text: `GST filing ${tax.gst_month.due} — payable ~₹${fmt(tax.gst_month.payable)}` });
   if (tax.india_days >= prefs.nri_days_warn) A.push({ level: 'yellow', key: `nri:${tax.fy}:${Math.floor(tax.india_days / 10)}`, text: `இந்த FY India-ல ${tax.india_days} நாள் — NRI status கவனிங்க` });
-  if (plan.shortfall > 0) A.push({ level: 'red', key: `short:${today.slice(0, 7)}`, text: `இந்த மாசம் வருமானம் EMI+செலவுக்கு ₹${fmt(plan.shortfall)} குறையுது` });
+  if (plan.shortfall > 0 && plan.income > 0) A.push({ level: 'red', key: `short:${today.slice(0, 7)}`, text: `இந்த மாசம் வருமானம் EMI+செலவுக்கு ₹${fmt(plan.shortfall)} குறையுது` });
   if (plan.emergency.gap > 0 && plan.emergency.now < plan.emergency.target / 2) A.push({ level: 'yellow', key: `emg:${today.slice(0, 7)}`, text: `Emergency fund ${fmt(plan.emergency.now)} / ${fmt(plan.emergency.target)} — பாதிக்கும் கீழ` });
   for (const g of goals) if (!g.on_track) A.push({ level: 'green', key: `goal:${g.id}:${today.slice(0, 7)}`, text: `Goal "${g.name}" பின்னாடி இருக்கு — மாசம் ₹${fmt(g.monthly_needed)} வேணும்` });
   const rank = { red: 0, yellow: 1, green: 2 };

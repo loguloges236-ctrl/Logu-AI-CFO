@@ -1,0 +1,222 @@
+// Encrypted data store on the device. Server only ever receives AES-GCM ciphertext.
+import * as Z from './zk.js';
+import * as C from './calc.js';
+import { parseBankSms } from './text.js';
+
+export const TABLES = {
+  txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text' } },
+  assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], note: 'text' } },
+  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', due_day: 'int', area: ['personal', 'business', 'trading'], note: 'text' } },
+  goals: { fields: { name: 'text!', target: 'num', target_date: 'date', saved: 'num', priority: 'int', inflation: 'num' } },
+  items: { fields: { name: 'text!', unit: 'text', qty: 'num', cost: 'num', price: 'num', reorder_level: 'num', gst_rate: 'num' } },
+  stock_moves: { chunk: true, fields: { item_id: 'int', date: 'date', kind: ['sell', 'buy', 'adjust'], qty: 'num', rate: 'num', party: 'text', note: 'text' } },
+  dues: { fields: { party: 'text!', kind: ['receivable', 'payable'], amount: 'num', due_date: 'date', paid: 'int', note: 'text' } },
+  trades: { chunk: true, fields: { date: 'date', symbol: 'text', segment: ['fno', 'intraday', 'delivery_st', 'delivery_lt'], setup: 'text', pnl: 'num', charges: 'num', note: 'text' } },
+  remittances: { fields: { date: 'date', qar: 'num', inr: 'num', fee_qar: 'num', service: 'text' } },
+  india_days: { fields: { from_date: 'date', to_date: 'date', note: 'text' } },
+};
+const DEFAULTS = { gst_rate: 18, unit: 'pcs', inflation: 6, priority: 3, due_day: 5 };
+const todayQ = () => C.todayAt(3);
+
+export const S = { keys: null, inboxPriv: null, data: null, ver: {}, fxRows: [], rateTarget: 0 };
+function empty() { const d = { prefs: {}, meta: { next: {} } }; for (const t of Object.keys(TABLES)) d[t] = []; return d; }
+
+export async function api(path, opt = {}) {
+  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-Logu': '1' }, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error || 'Error ' + r.status); e.status = r.status; e.data = data; throw e; }
+  return data;
+}
+
+// ---------- passkey (Face ID) with PRF ----------
+let prfSalt = null;
+async function salt() { if (!prfSalt) prfSalt = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(Z.PRF_SALT_TEXT))); return prfSalt; }
+export const passkeySupported = () => !!(window.PublicKeyCredential && navigator.credentials);
+export async function createPasskey(label) {
+  const cred = await navigator.credentials.create({ publicKey: {
+    rp: { name: 'Logu AI CFO', id: location.hostname }, user: { id: Z.rand(16), name: 'Boss', displayName: 'Boss — Logu CFO' }, challenge: Z.rand(32),
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+    extensions: { prf: { eval: { first: await salt() } } }, timeout: 120000,
+  } });
+  let out = cred.getClientExtensionResults()?.prf?.results?.first;
+  if (!out) out = (await getPasskey([Z.b64u(cred.rawId)])).secret;
+  if (!out) throw new Error('இந்த device-ல Face ID key (PRF) support இல்லை — iOS 18.4+ வேணும்');
+  return { cred_id: Z.b64u(cred.rawId), secret: new Uint8Array(out), label };
+}
+export async function getPasskey(credIds) {
+  const a = await navigator.credentials.get({ publicKey: {
+    challenge: Z.rand(32), rpId: location.hostname, userVerification: 'required', timeout: 120000,
+    allowCredentials: credIds.map((id) => ({ type: 'public-key', id: Z.unb64u(id) })),
+    extensions: { prf: { eval: { first: await salt() } } },
+  } });
+  const out = a.getClientExtensionResults()?.prf?.results?.first;
+  if (!out) throw new Error('Face ID key கிடைக்கல — Password-ல திறங்க');
+  return { cred_id: Z.b64u(a.rawId), secret: new Uint8Array(out) };
+}
+
+// ---------- setup / unlock ----------
+export async function setup({ password, setupCode, usePasskey }) {
+  const mk = Z.rand(32); const keys = await Z.masterKeys(mk); const inbox = await Z.makeInboxKeys();
+  const pwSalt = Z.b64u(Z.rand(16)); const pw = await Z.splitSecret(await Z.passwordSecret(password, pwSalt, Z.PW_ITER));
+  const body = { setup_code: setupCode, pw: { salt: pwSalt, iter: Z.PW_ITER, auth: pw.auth, wrapped: await Z.sealBytes(pw.wrap, mk) }, inbox: { pub_jwk: inbox.pubJwk, wrapped_priv: await Z.sealJson(keys.inboxWrap, inbox.privJwk) } };
+  if (usePasskey) { const pk = await createPasskey('iPhone Face ID'); const s = await Z.splitSecret(pk.secret); body.passkey = { cred_id: pk.cred_id, auth: s.auth, wrapped: await Z.sealBytes(s.wrap, mk), label: pk.label }; }
+  await api('/auth/setup', { method: 'POST', body });
+  await afterUnlock(mk, inbox.privJwk); S.data = empty(); S.ver = {}; S.mk = mk;
+  await saveAll();
+}
+export async function unlockPasskey(credIds) {
+  const pk = await getPasskey(credIds); const s = await Z.splitSecret(pk.secret);
+  const r = await api('/auth/login', { method: 'POST', body: { method: 'passkey', cred_id: pk.cred_id, auth: s.auth } });
+  await finishUnlock(await Z.openBytes(s.wrap, r.wrapped), r.inbox_wrapped_priv);
+}
+export async function unlockPassword(password, st) {
+  const s = await Z.splitSecret(await Z.passwordSecret(password, st.pw_salt, st.pw_iter));
+  const r = await api('/auth/login', { method: 'POST', body: { method: 'password', auth: s.auth } });
+  await finishUnlock(await Z.openBytes(s.wrap, r.wrapped), r.inbox_wrapped_priv);
+}
+async function finishUnlock(mk, wrappedPriv) {
+  const keys = await Z.masterKeys(mk);
+  await afterUnlock(mk, await Z.openJson(keys.inboxWrap, wrappedPriv));
+  await loadAll();
+}
+async function afterUnlock(mk, privJwk) {
+  S.mk = mk; S.keys = await Z.masterKeys(mk); S.inboxPriv = privJwk;
+  await saveNotifyKey(S.keys.notifyRaw);
+}
+export async function addPasskeyHere(label) {
+  const pk = await createPasskey(label); const s = await Z.splitSecret(pk.secret);
+  await api('/auth/passkeys', { method: 'POST', body: { cred_id: pk.cred_id, auth: s.auth, wrapped: await Z.sealBytes(s.wrap, S.mk), label } });
+}
+export async function changePassword(oldPw, newPw, st) {
+  const old = await Z.splitSecret(await Z.passwordSecret(oldPw, st.pw_salt, st.pw_iter));
+  const saltB = Z.b64u(Z.rand(16)); const n = await Z.splitSecret(await Z.passwordSecret(newPw, saltB, Z.PW_ITER));
+  await api('/auth/password', { method: 'POST', body: { old_auth: old.auth, salt: saltB, iter: Z.PW_ITER, auth: n.auth, wrapped: await Z.sealBytes(n.wrap, S.mk) } });
+}
+export function lock() { S.mk = null; S.keys = null; S.inboxPriv = null; S.data = null; }
+
+// notification key for the service worker (non-extractable, stays on this device)
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('logu-cfo', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function saveNotifyKey(raw) {
+  try { const key = await Z.aesKey(raw); const db = await idb(); await new Promise((res, rej) => { const tx = db.transaction('keys', 'readwrite'); tx.objectStore('keys').put(key, 'notify'); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); } catch (e) { console.log('notify key', e); }
+}
+export const sealNote = async (obj) => Z.sealJson(await Z.aesKey(S.keys.notifyRaw), obj);
+
+// ---------- vault load/save ----------
+const blobName = (t, row) => TABLES[t]?.chunk ? `${t}:${String(row.date || todayQ()).slice(0, 4)}` : t;
+export async function loadAll() {
+  const rows = await api('/vault'); const d = empty(); S.ver = {};
+  for (const r of rows) {
+    S.ver[r.name] = r.ver; const val = await Z.openJson(S.keys.vault, r.blob); const [t] = r.name.split(':');
+    if (t === 'prefs' || t === 'meta') d[t] = val; else if (Array.isArray(d[t])) d[t].push(...val);
+  }
+  d.meta.next = d.meta.next || {};
+  S.data = d;
+  try { const fx = await api('/fx'); S.fxRows = fx.rows; S.rateTarget = fx.rate_target; } catch { S.fxRows = []; }
+}
+async function putBlob(name, value) {
+  const blob = await Z.sealJson(S.keys.vault, value);
+  try { const r = await api('/vault/' + name, { method: 'PUT', body: { ver: S.ver[name] || 0, blob } }); S.ver[name] = r.ver; }
+  catch (e) { if (e.status === 409) { await loadAll(); throw new Error('வேற device-ல மாற்றம் நடந்திருக்கு — refresh ஆச்சு, மறுபடி try பண்ணுங்க'); } throw e; }
+}
+export async function save(names) {
+  for (const name of new Set(names)) {
+    const [t, y] = name.split(':');
+    const value = t === 'prefs' || t === 'meta' ? S.data[t] : y ? S.data[t].filter((r) => String(r.date).slice(0, 4) === y) : S.data[t];
+    await putBlob(name, value);
+  }
+}
+async function saveAll() { const names = ['prefs', 'meta']; for (const t of Object.keys(TABLES)) { const ys = new Set(S.data[t].map((r) => blobName(t, r))); if (!ys.size) ys.add(TABLES[t].chunk ? `${t}:${todayQ().slice(0, 4)}` : t); names.push(...ys); } await save(names); }
+
+// ---------- CRUD ----------
+function clean(t, body, partial = false) {
+  const def = TABLES[t].fields; const out = {};
+  for (const [k, type] of Object.entries(def)) {
+    let v = body[k];
+    if (v === undefined || v === null || v === '') {
+      if (partial) continue;
+      if (type === 'text!') throw new Error(`${k} வேணும்`);
+      if (k in DEFAULTS) v = DEFAULTS[k]; else if (type === 'date') v = todayQ(); else if (Array.isArray(type)) v = type[0]; else if (type === 'num' || type === 'int') v = 0; else v = '';
+    }
+    if (type === 'num') { v = Number(String(v).replace(/,/g, '')); if (!Number.isFinite(v)) throw new Error(`${k} number-ஆ இருக்கணும்`); }
+    else if (type === 'int') { v = Math.trunc(Number(v)); if (!Number.isFinite(v)) throw new Error(`${k} number-ஆ இருக்கணும்`); }
+    else if (type === 'date') { v = String(v).slice(0, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${k} date தப்பு`); }
+    else if (Array.isArray(type)) { if (!type.includes(v)) throw new Error(`${k}: ${type.join('/')}`); }
+    else v = String(v).slice(0, 300);
+    out[k] = v;
+  }
+  return out;
+}
+const fxNow = () => (S.fxRows.length ? S.fxRows[0].qar_inr : { ...C.DEFAULT_PREFS, ...S.data.prefs }.fx_fallback);
+const nextId = (t) => { const n = (S.data.meta.next[t] || (S.data[t].reduce((m, r) => Math.max(m, r.id), 0))) + 1; S.data.meta.next[t] = n; return n; };
+function pushRow(t, row, dirty, extra = {}) { row = { id: nextId(t), ...row, ...extra }; S.data[t].push(row); dirty.push(blobName(t, row), 'meta'); return row; }
+
+export async function add(t, body, opts = {}) {
+  const row = clean(t, body); const dirty = [];
+  if (t === 'txns') { row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); row.source = opts.source || 'manual'; }
+  if (t === 'goals') row.created = todayQ();
+  if (t === 'trades') row.source = 'manual';
+  if (t === 'stock_moves') {
+    const item = S.data.items.find((i) => i.id === row.item_id); if (!item) throw new Error('Item இல்லை');
+    item.qty += row.kind === 'sell' ? -row.qty : row.qty; if (row.kind === 'buy' && row.rate > 0) item.cost = row.rate; dirty.push('items');
+    if (row.kind !== 'adjust' && row.rate > 0) pushRow('txns', { date: row.date, area: 'business', kind: row.kind === 'sell' ? 'in' : 'out', amount: row.qty * row.rate, currency: 'INR', amount_inr: row.qty * row.rate, category: row.kind === 'sell' ? 'sales' : 'purchase', note: `${item.name} × ${row.qty}${row.party ? ' • ' + row.party : ''}`, source: 'stock' }, dirty);
+  }
+  const r = pushRow(t, row, dirty, opts.extra || {});
+  if (!opts.noSave) await save(dirty);
+  return { row: r, dirty };
+}
+export async function update(t, id, body) {
+  const row = S.data[t].find((r) => r.id === Number(id)); if (!row) throw new Error('இல்லை');
+  const before = blobName(t, row); Object.assign(row, clean(t, body, true));
+  if (t === 'txns') row.amount_inr = C.toInr(row.amount, row.currency, fxNow());
+  await save([before, blobName(t, row)]);
+}
+export async function remove(t, id) {
+  const i = S.data[t].findIndex((r) => r.id === Number(id)); if (i < 0) return;
+  const row = S.data[t][i]; const dirty = [blobName(t, row)];
+  if (t === 'stock_moves') { const item = S.data.items.find((x) => x.id === row.item_id); if (item) { item.qty -= row.kind === 'sell' ? -row.qty : row.qty; dirty.push('items'); } }
+  if (t === 'items') { const ms = S.data.stock_moves.filter((m) => m.item_id === row.id); for (const m of ms) dirty.push(blobName('stock_moves', m)); S.data.stock_moves = S.data.stock_moves.filter((m) => m.item_id !== row.id); }
+  S.data[t].splice(i, 1); await save(dirty);
+}
+export async function setPrefs(p) {
+  p = Object.fromEntries(Object.entries(p).filter(([k]) => k in C.DEFAULT_PREFS).map(([k, v]) => [k, typeof C.DEFAULT_PREFS[k] === 'number' ? Number(v) || 0 : String(v)]));
+  S.data.prefs = { ...S.data.prefs, ...p }; await save(['prefs']);
+  if ('rate_target' in p) { await api('/rate_target', { method: 'PUT', body: { rate_target: p.rate_target } }); S.rateTarget = Number(p.rate_target) || 0; }
+}
+export async function importCsvRows(rows) {
+  const dirty = []; let n = 0;
+  for (const o of rows) { try { const amt = Number(String(o.amount).replace(/,/g, '')); const r = await add('txns', { ...o, amount: Math.abs(amt), kind: o.kind || (amt < 0 ? 'out' : 'in'), currency: (o.currency || 'INR').toUpperCase(), area: o.area || 'personal' }, { noSave: true, source: 'import' }); dirty.push(...r.dirty); n++; } catch { /* skip */ } }
+  if (dirty.length) await save(dirty); return n;
+}
+
+// ---------- inbox: SMS + Dhan sealed by server to our public key ----------
+export async function processInbox() {
+  const items = await api('/inbox'); if (!items.length) return 0;
+  const dirty = []; const done = []; let n = 0;
+  for (const it of items) {
+    try {
+      const v = await Z.eciesOpen(S.inboxPriv, it.blob);
+      if (it.kind === 'sms') {
+        const s = parseBankSms(v.text);
+        if (s) { const r = await add('txns', { date: v.date, area: v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: s.category, note: s.party }, { noSave: true, source: 'sms' }); dirty.push(...r.dirty); n++; }
+      } else if (it.kind === 'dhan') {
+        for (const p of v.positions) {
+          const ex = S.data.trades.find((t) => t.ext_id === p.ext_id);
+          if (ex) { ex.pnl = p.pnl; dirty.push(blobName('trades', ex)); }
+          else { const r = await add('trades', { date: v.date, symbol: p.symbol, segment: p.segment, pnl: p.pnl, note: 'Dhan auto' }, { noSave: true, extra: { source: 'dhan', ext_id: p.ext_id } }); dirty.push(...r.dirty); }
+          n++;
+        }
+        if (v.fund > 0) {
+          const a = S.data.assets.find((x) => x.name === 'Dhan' && x.kind === 'trading_capital');
+          if (a) a.value = v.fund; else pushRow('assets', { name: 'Dhan', area: 'trading', kind: 'trading_capital', value: v.fund, currency: 'INR', note: 'auto' }, dirty);
+          dirty.push('assets');
+        }
+      }
+      done.push(it.id);
+    } catch (e) { console.log('inbox item', it.id, e); }
+  }
+  if (dirty.length) await save(dirty);
+  if (done.length) await api('/inbox/done', { method: 'POST', body: { ids: done } });
+  return n;
+}
+export function viewData() { return { ...S.data, fxRows: S.fxRows, rate_target: S.rateTarget }; }

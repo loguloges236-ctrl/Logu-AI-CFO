@@ -30,9 +30,10 @@ AI brain இல்லாமலே எல்லா கணக்கும் வ�
 3. Deploy முடிஞ்சதும் Worker → **Settings → Variables and Secrets → Add** (type: **Secret**):
    - `SETUP_CODE` = நீங்க மட்டும் தெரிஞ்ச ஒரு code (முதல் password set பண்ண வேணும் — வேற யாரும் உங்க app-ஐ claim பண்ண முடியாது)
    - `ENC_KEY` = நீளமான random text (Dhan token encrypt பண்ண)
-4. iPhone **Safari**-ல `https://logu-ai-cfo.<your-name>.workers.dev` open → Setup code + password set.
-5. **Share ⬆️ → Add to Home Screen** → Home Screen icon-ல இருந்து open.
-6. App-ல **More → 📱 iPhone**:
+4. iPhone **Safari**-ல `https://logu-ai-cfo.<your-name>.workers.dev` open → Setup code + **backup password (12+ எழுத்து)** → **Face ID** கேக்கும் → ஓகே பண்ணுங்க. (iOS 18.4+, iCloud Keychain on)
+5. **Share ⬆️ → Add to Home Screen** → Home Screen icon-ல இருந்து open → 👤 Face ID-ல திற.
+6. **Laptop**: Chrome/Edge-ல link open → "Face ID-ல திற" → "phone / QR" select → iPhone-ல scan → Face ID. (அல்லது backup password)
+7. App-ல **More → 📱 iPhone**:
    - 🔔 Notifications **On**
    - 🔑 Shortcuts key உருவாக்கி, அங்க காட்டுற steps படி Bank SMS automation (ஒவ்வொரு bank-க்கும் ஒன்னு, **Run Immediately**)
    - Dhan Client ID + Access token save
@@ -45,11 +46,14 @@ Storage & Databases → D1 → Create `logu-cfo` → Worker → Settings → Bin
 - 03:00 UTC (Qatar 6AM): காலை summary
 - திங்கள்–வெள்ளி 10:30 UTC (India 4PM): Dhan P&L + fund sync
 
-## Security
-- Password: PBKDF2 hash, 5 தப்பு try → 15 நிமிஷம் lock, HttpOnly Secure cookie, CSRF header
-- Dhan token: AES-GCM encrypted (`ENC_KEY`)
-- SMS endpoint: தனி key (hash மட்டும் save)
-- Financial data repo-ல இல்லை — உங்க Cloudflare D1-ல மட்டும்
+## Security — Zero-knowledge
+- **Data இந்த device-லயே AES-256-GCM-ல encrypt ஆகும்.** Server (Cloudflare D1)-ல ciphertext மட்டும். Cloudflare-ஆல, developer-ஆல, hacker-ஆல படிக்க முடியாது.
+- **Key = உங்க Face ID** (passkey + WebAuthn PRF). Backup: உங்க password (PBKDF2 600,000 rounds). Server-க்கு key-ம் password-ம் போகவே போகாது — ஒரு auth hash மட்டும்.
+- **Bank SMS / Dhan**: server உங்க *public key*-ஆல உடனே seal பண்ணும்; திறக்குற private key உங்க device-ல மட்டும். (Dhan data API call நேரத்துல மட்டும் server memory-ல இருக்கும், save ஆகுறது encrypted.)
+- **Notifications**: alert text device-லயே encrypt ஆகி schedule ஆகும்; server-க்கு date மட்டும் தெரியும்.
+- 5 தப்பு try → 15 நிமிஷம் lock • 5 நிமிஷம் background-ல இருந்தா auto-lock • HttpOnly cookie + CSRF header.
+- ⚠️ **Face ID passkey-ம் backup password-ம் ரெண்டுமே போனா data-வை யாராலயும் மீட்க முடியாது.** Password-ஐ எழுதி பத்திரமா வெச்சுக்குங்க.
+- Server-க்கு தெரியுறது: QAR rate (public), rate alert target, push subscription, Dhan token (ENC_KEY-ல encrypted, sync-க்கு தேவை).
 
 ## Developer
 ```

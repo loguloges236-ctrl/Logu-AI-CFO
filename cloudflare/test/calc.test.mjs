@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import * as C from '../src/calc.js';
-import { parseBankSms, parseChatEntry, chatIntent } from '../src/text.js';
+import * as C from '../public/lib/calc.js';
+import { parseBankSms, parseChatEntry, chatIntent } from '../public/lib/text.js';
 
 const P = C.DEFAULT_PREFS;
 
@@ -93,4 +93,26 @@ test('chat parsing', () => {
   assert.equal(chatIntent('2L stock வாங்கலாமா').amount, 200000);
   assert.equal(chatIntent('கடன் எப்போ முடியும்').intent, 'debt');
   assert.equal(chatIntent('இந்த மாசம் மிச்சம்?').intent, 'month');
+});
+
+import * as Z from '../public/lib/zk.js';
+test('zero-knowledge crypto round trips', async () => {
+  const mk = Z.rand(32); const keys = await Z.masterKeys(mk);
+  const salt = Z.b64u(Z.rand(16));
+  const a = await Z.splitSecret(await Z.passwordSecret('my long password 123', salt, 1000));
+  const b = await Z.splitSecret(await Z.passwordSecret('my long password 123', salt, 1000));
+  const w = await Z.splitSecret(await Z.passwordSecret('wrong password 1234', salt, 1000));
+  assert.equal(a.auth, b.auth); assert.notEqual(a.auth, w.auth);
+  const wrapped = await Z.sealBytes(a.wrap, mk);
+  assert.deepEqual([...await Z.openBytes(b.wrap, wrapped)], [...mk]);
+  await assert.rejects(() => Z.openBytes(w.wrap, wrapped));
+  const blob = await Z.sealJson(keys.vault, { txns: [{ amount: 500 }] });
+  assert.ok(!blob.includes('500'));
+  assert.equal((await Z.openJson((await Z.masterKeys(mk)).vault, blob)).txns[0].amount, 500);
+  const ib = await Z.makeInboxKeys();
+  const sealed = await Z.eciesSeal(ib.pubJwk, { text: 'Rs 500 debited' });
+  assert.ok(!sealed.includes('debited'));
+  assert.equal((await Z.eciesOpen(ib.privJwk, sealed)).text, 'Rs 500 debited');
+  const other = await Z.makeInboxKeys();
+  await assert.rejects(() => Z.eciesOpen(other.privJwk, sealed));
 });
