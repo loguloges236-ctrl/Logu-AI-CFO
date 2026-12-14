@@ -116,3 +116,10 @@ test('zero-knowledge crypto round trips', async () => {
   const other = await Z.makeInboxKeys();
   await assert.rejects(() => Z.eciesOpen(other.privJwk, sealed));
 });
+
+test('chat balance vs entry', () => {
+  assert.equal(chatIntent('Ipa account la irukku 186 QAR').intent, 'balance');
+  assert.equal(chatIntent('balance 5000').intent, 'balance');
+  assert.equal(chatIntent('petrol 50 QAR').intent, 'entry');
+  assert.equal(parseChatEntry('sambalam 9000 QAR vanthuchu').kind, 'in');
+});

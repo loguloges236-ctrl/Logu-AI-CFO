@@ -62,6 +62,7 @@ export function chatReply(msg, o) {
     case 'networth': return { reply: `Net worth ₹${f(o.networth.total)} (QAR ${f(o.networth.total_qar)})\nPersonal ₹${f(o.networth.byArea.personal)} | Business ₹${f(o.networth.byArea.business)} | Trading ₹${f(o.networth.byArea.trading)}` };
     case 'goals': return { reply: o.goals.length ? o.goals.map((g) => `${g.on_track ? '✅' : '⚠️'} ${g.name}: ${g.progress_pct}% — மாசம் ₹${f(g.monthly_needed)} (${g.date})`).join('\n') + `\nRetirement: ₹${f(o.retirement.corpus)} வேணும், மாசம் SIP ₹${f(o.retirement.monthly_sip)}` : 'Goal எதுவும் இல்லை — Plan tab-ல add பண்ணுங்க.' };
     case 'entry': { const e = parseChatEntry(msg); if (e) return { entry: e }; break; }
+    case 'balance': { const e = parseChatEntry(msg); if (e) return { balance: e }; break; }
   }
   return { reply: 'புரியல Boss 🙏 "help" type பண்ணுங்க.' };
 }

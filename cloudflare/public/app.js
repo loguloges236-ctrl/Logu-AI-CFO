@@ -88,7 +88,12 @@ function shell() {
     e.preventDefault(); const v = $('#chatin').value.trim(); if (!v) return; $('#chatin').value = ''; say(v, 'me');
     try {
       const r = chatReply(v, O);
-      if (r.entry) { const e = r.entry; const { row } = await St.add('txns', { kind: e.kind, area: e.area, amount: e.amount, currency: e.currency, category: e.category, note: e.note }, { source: 'chat' }); say(`✅ பதிவு: ${e.kind === 'in' ? 'வரவு' : 'செலவு'} ${e.currency === 'QAR' ? 'QAR ' + e.amount + ' (₹' + fmt(row.amount_inr) + ')' : '₹' + fmt(e.amount)} • ${e.area} • ${e.category}${e.note ? ' • ' + e.note : ''}\n(தப்புன்னா முகப்பு-ல #${row.id} delete பண்ணுங்க)`, 'bot'); await refresh(); }
+      if (r.balance) {
+        const b = r.balance; const name = b.currency === 'QAR' ? 'Bank (QAR)' : 'Bank (INR)';
+        const ex = St.S.data.assets.find((a) => a.name === name);
+        if (ex) await St.update('assets', ex.id, { value: b.amount }); else await St.add('assets', { name, kind: 'savings', area: 'personal', value: b.amount, currency: b.currency });
+        say(`✅ ${name} balance ${b.currency === 'QAR' ? 'QAR ' + fmt(b.amount) : '₹' + fmt(b.amount)}-ஆ update ஆச்சு (இது செலவு இல்லை, சொத்து). Plan → சொத்து / Accounts-ல பார்க்கலாம்.`, 'bot'); await refresh();
+      } else if (r.entry) { const e = r.entry; const { row } = await St.add('txns', { kind: e.kind, area: e.area, amount: e.amount, currency: e.currency, category: e.category, note: e.note }, { source: 'chat' }); say(`✅ பதிவு: ${e.kind === 'in' ? 'வரவு' : 'செலவு'} ${e.currency === 'QAR' ? 'QAR ' + e.amount + ' (₹' + fmt(row.amount_inr) + ')' : '₹' + fmt(e.amount)} • ${e.area} • ${e.category}${e.note ? ' • ' + e.note : ''}\n(தப்புன்னா முகப்பு-ல #${row.id} delete பண்ணுங்க)`, 'bot'); await refresh(); }
       else say(r.reply, 'bot');
     } catch (err) { say('❌ ' + err.message, 'bot'); }
   });

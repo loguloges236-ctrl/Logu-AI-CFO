@@ -42,7 +42,8 @@ const CATS = [
 export function guessCategory(s) { for (const [c, re] of CATS) if (re.test(s)) return c; return 'other'; }
 
 // ---- chat ----
-const IN_WORDS = /(salary|சம்பளம்|வந்தது|வந்துச்சு|received|income|credit|sales|sale|விற்பனை|வித்தது|profit|லாபம்|கிடைச்சது)/i;
+const IN_WORDS = /(salary|sambalam|சம்பளம்|வந்தது|வந்துச்சு|vanthathu|vanthuchu|vandhuchu|vandhathu|received|income|credit|sales|sale|விற்பனை|வித்தது|vithathu|profit|labam|லாபம்|கிடைச்சது|kidaichathu)/i;
+const BAL_WORDS = /(account\s*la\s*(irukku|iruku)|a\/c\s*la|balance|bal\b|irukku|iruku|இருக்கு|கையில|kaiyila|kaila|ipa\b|ippo\b)/i;
 const BIZ_WORDS = /(sales|sale|stock|purchase|client|supplier|shop|கடை|business|விற்பனை|வித்தது|சரக்கு|bill)/i;
 const TRD_WORDS = /(trade|trading|dhan|nifty|banknifty|option|f&o|fno)/i;
 
@@ -76,6 +77,7 @@ export function chatIntent(msg) {
   if (/(trading|p&l|pnl|trade)/.test(s) && !amt) return { intent: 'trading' };
   if (/(net worth|சொத்து|மொத்தம்)/.test(s)) return { intent: 'networth' };
   if (/(goal|retire|இலக்கு)/.test(s) && !amt) return { intent: 'goals' };
+  if (amt && BAL_WORDS.test(s) && !IN_WORDS.test(s)) return { intent: 'balance' };
   if (amt) return { intent: 'entry' };
   return { intent: 'unknown' };
 }
