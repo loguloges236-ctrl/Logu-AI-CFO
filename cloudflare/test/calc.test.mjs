@@ -138,3 +138,12 @@ test('statement parsing', () => {
   const pdf = parsePdfLines(['Opening Balance 10,000.00', '01/12/2026 UPI/SWIGGY/123 450.00 9,550.00', '02/12/2026 NEFT SALARY ACME 50,000.00 59,550.00', 'Page 1 of 2']);
   assert.deepEqual(pdf.map((x) => [x.kind, x.amount]), [['out', 450], ['in', 50000]]);
 });
+
+test('sms account + balance extraction', () => {
+  let s = parseBankSms('Rs.1,250.00 debited from A/c XX1234 on 14-12-26 to VPA swiggy@icici. Avl Bal Rs 5,000.50');
+  assert.equal(s.last4, '1234'); assert.equal(s.balance, 5000.5);
+  s = parseBankSms('INR 500 credited to your account ending 9876. Available balance: INR 12,345.00');
+  assert.equal(s.last4, '9876'); assert.equal(s.balance, 12345); assert.equal(s.kind, 'in');
+  s = parseBankSms('Purchase of QAR 45.50 at WOQOD with card ending 4321');
+  assert.equal(s.last4, '4321'); assert.equal(s.balance, null);
+});

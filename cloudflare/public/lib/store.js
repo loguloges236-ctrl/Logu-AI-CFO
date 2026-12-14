@@ -4,8 +4,8 @@ import * as C from './calc.js';
 import { parseBankSms } from './text.js';
 
 export const TABLES = {
-  txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text' } },
-  assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], note: 'text' } },
+  txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text', account: 'int' } },
+  assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', note: 'text' } },
   debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', due_day: 'int', area: ['personal', 'business', 'trading'], note: 'text' } },
   goals: { fields: { name: 'text!', target: 'num', target_date: 'date', saved: 'num', priority: 'int', inflation: 'num' } },
   items: { fields: { name: 'text!', unit: 'text', qty: 'num', cost: 'num', price: 'num', reorder_level: 'num', gst_rate: 'num' } },
@@ -198,7 +198,11 @@ export async function processInbox() {
       const v = await Z.eciesOpen(S.inboxPriv, it.blob);
       if (it.kind === 'sms') {
         const s = parseBankSms(v.text);
-        if (s) { const r = await add('txns', { date: v.date, area: v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: s.category, note: s.party }, { noSave: true, source: 'sms' }); dirty.push(...r.dirty); n++; }
+        if (s) {
+          const acc = s.last4 ? S.data.assets.find((a) => a.last4 && a.last4 === s.last4) : null;
+          const r = await add('txns', { date: v.date, area: acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: s.category, note: s.party, account: acc ? acc.id : 0 }, { noSave: true, source: 'sms' }); dirty.push(...r.dirty); n++;
+          if (acc && s.balance !== null && s.balance >= 0) { acc.value = s.balance; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
+        }
       } else if (it.kind === 'dhan') {
         for (const p of v.positions) {
           const ex = S.data.trades.find((t) => t.ext_id === p.ext_id);

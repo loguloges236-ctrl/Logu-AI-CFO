@@ -24,7 +24,9 @@ export function parseBankSms(text) {
   let party = '';
   const pm = /(?:\bat\b|\bto\b|vpa|\bfrom\b|info[:\-]?)\s+([A-Za-z0-9@&.\- ]{3,40})/i.exec(t);
   if (pm) party = pm[1].replace(/\s+(on|ref|avl|avbl|bal|upi|txn|dated?|with|using|card|via)\b.*$/i, '').trim();
-  return { amount, currency, kind, party, category: guessCategory(low + ' ' + party.toLowerCase()) };
+  const lm = /(?:a\/c|acct|account|card|a\/c no\.?)[^0-9]{0,12}?(?:[x*]+\s*)?(\d{4})\b/i.exec(t) || /(?:ending|ending with|xx|\*\*)\s*(\d{4})\b/i.exec(t);
+  const bm = /(?:avl|avbl|available|aval)\.?\s*(?:bal|balance|bal\.)[^0-9]{0,14}([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(t);
+  return { amount, currency, kind, party, category: guessCategory(low + ' ' + party.toLowerCase()), last4: lm ? lm[1] : '', balance: bm ? num(bm[1]) : null };
 }
 
 const CATS = [
