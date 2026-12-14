@@ -6,7 +6,7 @@ import { parseBankSms } from './text.js';
 export const TABLES = {
   txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text', account: 'int' } },
   assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', note: 'text' } },
-  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', due_day: 'int', area: ['personal', 'business', 'trading'], note: 'text' } },
+  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', due_day: 'int', area: ['personal', 'business', 'trading'], last4: 'text', note: 'text' } },
   goals: { fields: { name: 'text!', target: 'num', target_date: 'date', saved: 'num', priority: 'int', inflation: 'num' } },
   items: { fields: { name: 'text!', unit: 'text', qty: 'num', cost: 'num', price: 'num', reorder_level: 'num', gst_rate: 'num' } },
   stock_moves: { chunk: true, fields: { item_id: 'int', date: 'date', kind: ['sell', 'buy', 'adjust'], qty: 'num', rate: 'num', party: 'text', note: 'text' } },
@@ -195,6 +195,22 @@ export async function importCsvRows(rows) {
   if (dirty.length) await save(dirty); return n;
 }
 
+// ---------- EMI SMS → loan balance goes down automatically ----------
+export function matchDebt(sms, text) {
+  const live = S.data.debts.filter((d) => d.balance > 0);
+  if (sms.last4) { const d = live.find((x) => x.last4 && x.last4 === sms.last4); if (d) return d; }
+  if (!/\b(emi|loan|instal+ment|repayment)\b/i.test(text || '')) return null;
+  const amt = C.toInr(sms.amount, sms.currency, fxNow());
+  const near = live.filter((d) => d.emi > 0 && Math.abs(d.emi - amt) <= Math.max(1, d.emi * 0.02));
+  return near.length === 1 ? near[0] : null; // only when exactly one loan fits
+}
+export function payDebt(debt, amountInr) {
+  const interest = debt.balance * (debt.rate || 0) / 1200;           // this month's interest part of the EMI
+  const principal = Math.max(0, amountInr - interest);
+  debt.balance = Math.max(0, Math.round((debt.balance - principal) * 100) / 100);
+  return principal;
+}
+
 // ---------- inbox: SMS + Dhan sealed by server to our public key ----------
 export async function processInbox() {
   const items = await api('/inbox'); if (!items.length) return 0;
@@ -206,7 +222,9 @@ export async function processInbox() {
         const s = parseBankSms(v.text);
         if (s) {
           const acc = s.last4 ? S.data.assets.find((a) => a.last4 && a.last4 === s.last4) : null;
-          const r = await add('txns', { date: v.date, area: acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: s.category, note: s.party, account: acc ? acc.id : 0 }, { noSave: true, source: 'sms' }); dirty.push(...r.dirty); n++;
+          const debt = s.kind === 'out' ? matchDebt(s, v.text) : null;
+          const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: 'sms' }); dirty.push(...r.dirty); n++;
+          if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
           if (acc && s.balance !== null && s.balance >= 0) { acc.value = s.balance; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
         }
       } else if (it.kind === 'dhan') {
