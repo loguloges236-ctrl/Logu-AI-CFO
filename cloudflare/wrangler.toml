@@ -1,0 +1,25 @@
+name = "logu-ai-cfo"
+main = "src/worker.js"
+compatibility_date = "2025-06-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "logu-cfo"
+# database_id is filled automatically on first deploy (wrangler auto-provisioning)
+migrations_dir = "migrations"
+
+# Free plan cron triggers (UTC):
+#  every 6h: QAR->INR rate + new alerts push
+#  03:00 UTC = 06:00 Qatar: morning summary
+#  10:30 UTC Mon-Fri = 16:00 India: Dhan P&L sync after market
+[triggers]
+crons = ["0 */6 * * *", "0 3 * * *", "30 10 * * 1-5"]
+
+[observability]
+enabled = true

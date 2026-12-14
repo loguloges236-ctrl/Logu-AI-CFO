@@ -1,0 +1,234 @@
+// Logu AI CFO — iPhone PWA (vanilla JS, no build step)
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => { const v = Math.round(Number(n) || 0); const neg = v < 0; const s = String(Math.abs(v)); const l3 = s.slice(-3); const r = s.slice(0, -3); return (neg ? '-' : '') + (r ? r.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + l3 : l3); };
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+let O = null; let CUR = store.get('cur', 'INR'); const forms = {}; const acts = {}; let sub = 'fx';
+const money = (inr) => CUR === 'QAR' && O ? 'QAR ' + fmt(inr / O.fx) : '₹' + fmt(inr);
+const cls = (n) => (n > 0 ? 'pos' : n < 0 ? 'neg' : '');
+const today = () => new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+
+async function api(path, opt = {}) {
+  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-Logu': '1' }, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  if (r.status === 401 && !path.startsWith('/auth')) { showLogin(); throw new Error('login'); }
+  const ct = r.headers.get('Content-Type') || '';
+  const data = ct.includes('json') ? await r.json() : await r.text();
+  if (!r.ok) throw new Error(data.error || 'Error ' + r.status);
+  return data;
+}
+function toast(msg) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
+
+// ---------- form + list builders ----------
+let fid = 0;
+function form(fields, handler, label = 'Save') {
+  const id = 'f' + (++fid); forms[id] = handler;
+  return `<form class="f" data-form="${id}">${fields.map((f) => {
+    const v = f.val ?? (f.type === 'date' ? today() : '');
+    const inp = f.type === 'select'
+      ? `<select name="${f.k}">${f.opts.map((o) => { const [val, lab] = Array.isArray(o) ? o : [o, o]; return `<option value="${esc(val)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(lab)}</option>`; }).join('')}</select>`
+      : f.type === 'textarea' ? `<textarea name="${f.k}" rows="4" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>`
+        : `<input name="${f.k}" type="${f.type || 'text'}" ${f.type === 'number' ? 'step="any" inputmode="decimal"' : ''} value="${esc(v)}" placeholder="${esc(f.ph || '')}" ${f.req ? 'required' : ''}>`;
+    return `<label class="${f.full ? 'full' : ''}">${esc(f.label)}${inp}</label>`;
+  }).join('')}<button type="submit">${esc(label)}</button></form>`;
+}
+function act(fn) { const id = 'a' + (++fid); acts[id] = fn; return `data-act="${id}"`; }
+const del = (table, id) => `<button class="x" ${act(async () => { if (!confirm('Delete பண்ணவா?')) return; await api(`/t/${table}/${id}`, { method: 'DELETE' }); toast('Deleted'); await refresh(); })}>✕</button>`;
+const saveTo = (table, after) => async (d) => { await api('/t/' + table, { method: 'POST', body: d }); toast('✅ Saved'); if (after) after(); await refresh(); };
+const AREA = [['personal', 'Personal'], ['business', 'Business'], ['trading', 'Trading']];
+
+document.addEventListener('submit', async (e) => {
+  const id = e.target.dataset.form; if (!id || !forms[id]) return; e.preventDefault();
+  const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+  try { await forms[id](Object.fromEntries(new FormData(e.target)), e.target); } catch (err) { if (err.message !== 'login') toast('❌ ' + err.message); } finally { btn.disabled = false; }
+});
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act]'); if (!el || !acts[el.dataset.act]) return; e.preventDefault();
+  try { await acts[el.dataset.act](el); } catch (err) { if (err.message !== 'login') toast('❌ ' + err.message); }
+});
+
+// ---------- login ----------
+async function showLogin() {
+  const st = await api('/auth/state');
+  document.body.classList.add('nologin');
+  $('#app').innerHTML = `<div class="login card"><img src="/apple-touch-icon.png" alt=""><h2 style="text-align:center">Logu AI CFO</h2>
+  <p class="muted" style="text-align:center">${st.setup ? 'முதல் தடவை — உங்க password set பண்ணுங்க Boss' : 'வணக்கம் Boss 🙏'}</p>
+  ${form([{ k: 'password', label: 'Password', type: 'password', req: true, full: true }, ...(st.setup ? [{ k: 'setup_code', label: 'Setup code (Cloudflare-ல SETUP_CODE வெச்சிருந்தா)', full: true }] : [])], async (d) => {
+    await api(st.setup ? '/auth/setup' : '/auth/login', { method: 'POST', body: d }); boot();
+  }, st.setup ? 'Password Set பண்ணு' : 'Login')}</div>`;
+}
+
+// ---------- shell ----------
+const TABS = [['home', '🏠', 'முகப்பு'], ['plan', '🧭', 'Plan'], ['business', '🏪', 'Business'], ['trading', '📈', 'Trading'], ['more', '☰', 'More']];
+function shell() {
+  $('#app').innerHTML = `<header><img src="/apple-touch-icon.png" alt=""><h1>Logu AI CFO</h1><button ${act(() => { CUR = CUR === 'INR' ? 'QAR' : 'INR'; store.set('cur', CUR); render(); })} id="curbtn"></button><button ${act(async () => { await refresh(); toast('Updated'); })}>↻</button></header>
+  <main id="main"></main>
+  <button id="chatbtn" ${act(openChat)}>💬</button>
+  <div id="chat"><header><h1>Logu CFO Chat</h1><button ${act(() => $('#chat').classList.remove('on'))}>மூடு</button></header><div class="msgs" id="msgs"></div>
+  <form id="chatf"><input id="chatin" placeholder='"petrol 50 QAR" / "help"' autocomplete="off"><button>➤</button></form></div>
+  <nav>${TABS.map(([k, i, l]) => `<a href="#${k}" data-tab="${k}"><b>${i}</b>${l}</a>`).join('')}</nav>`;
+  $('#chatf').addEventListener('submit', async (e) => {
+    e.preventDefault(); const v = $('#chatin').value.trim(); if (!v) return; $('#chatin').value = ''; say(v, 'me');
+    try { const r = await api('/chat', { method: 'POST', body: { msg: v } }); say(r.reply, 'bot'); if (/✅ பதிவு/.test(r.reply)) refresh(); } catch (err) { say('❌ ' + err.message, 'bot'); }
+  });
+}
+function say(t, who) { const d = document.createElement('div'); d.className = 'm ' + who; d.textContent = t; $('#msgs').appendChild(d); $('#msgs').scrollTop = 1e9; }
+function openChat() { $('#chat').classList.add('on'); if (!$('#msgs').children.length) say('வணக்கம் Boss 🙏 என்ன வேணும்? "help" type பண்ணுங்க.', 'bot'); setTimeout(() => $('#chatin').focus(), 50); }
+
+const cache = {};
+async function refresh() { O = await api('/overview'); for (const k of Object.keys(cache)) delete cache[k]; await render(); }
+async function list(table) { if (!cache[table]) cache[table] = await api('/t/' + table); return cache[table]; }
+
+async function render() {
+  const tab = (location.hash || '#home').slice(1).split('/')[0];
+  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === tab));
+  $('#curbtn').textContent = CUR === 'INR' ? '₹ INR' : 'QAR';
+  const fn = { home, plan, business, trading, more }[tab] || home;
+  $('#main').innerHTML = await fn();
+}
+window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+
+// ---------- HOME (Feature 1 + 7) ----------
+async function home() {
+  const tx = await list('txns'); const m = O.month; const nw = O.networth;
+  const card = (k, l) => `<div class="stat"><div class="l">${l}</div><div class="small pos">+${money(m.areas[k].in)}</div><div class="small neg">-${money(m.areas[k].out)}</div><div class="v ${cls(m.areas[k].net)}">${money(m.areas[k].net)}</div></div>`;
+  return `<h2>இன்னைக்கு</h2>${O.alerts.length ? O.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join('') : '<div class="alert green">அவசரமா ஒன்னும் இல்லை Boss ✅</div>'}
+  <div class="card"><div class="muted small">Net worth</div><div class="big ${cls(nw.total)}">${money(nw.total)}</div><div class="muted small">₹${fmt(nw.total)} • QAR ${fmt(nw.total_qar)} • 1 QAR = ₹${O.fx}</div>
+  <div class="grid3" style="margin-top:10px"><div class="stat"><div class="l">Personal</div><div class="v">${money(nw.byArea.personal)}</div></div><div class="stat"><div class="l">Business</div><div class="v">${money(nw.byArea.business)}</div></div><div class="stat"><div class="l">Trading</div><div class="v">${money(nw.byArea.trading)}</div></div></div></div>
+  <h2>இந்த மாசம் (${m.month})</h2><div class="grid3">${card('personal', 'Personal')}${card('business', 'Business')}${card('trading', 'Trading')}</div>
+  <div class="card" style="margin-top:8px"><div class="row"><span class="grow">வந்தது</span><b class="pos">${money(m.total.in)}</b></div><div class="row"><span class="grow">போனது</span><b class="neg">${money(m.total.out)}</b></div><div class="row"><span class="grow">மிச்சம்</span><b class="${cls(m.total.net)}">${money(m.total.net)}</b></div></div>
+  <details class="card" open><summary>➕ வரவு / செலவு சேர்க்க</summary>${form([
+    { k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA },
+    { k: 'amount', label: 'தொகை', type: 'number', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: CUR },
+    { k: 'category', label: 'Category', ph: 'food / fuel / rent' }, { k: 'date', label: 'Date', type: 'date' }, { k: 'note', label: 'Note', full: true }], saveTo('txns'))}</details>
+  <h2>சமீபத்திய entries</h2><div class="card">${tx.slice(0, 40).map((t) => `<div class="row"><div class="grow"><div class="t">${esc(t.note || t.category || '-')}</div><div class="muted small">#${t.id} • ${t.date} • ${t.area} • ${t.source}</div></div><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${t.currency === 'QAR' ? 'QAR ' + fmt(t.amount) : '₹' + fmt(t.amount)}</b>${del('txns', t.id)}</div>`).join('') || '<div class="muted">இன்னும் entry இல்லை</div>'}</div>`;
+}
+
+// ---------- PLAN (Feature 2 + 4) ----------
+async function plan() {
+  const [debts, goals, assets] = await Promise.all([list('debts'), list('goals'), list('assets')]);
+  const p = O.plan; const d = O.debt; const s = d[O.strategy]; const pr = O.prefs;
+  const setPref = (k, v) => async () => { await api('/prefs', { method: 'PUT', body: { [k]: v } }); await refresh(); };
+  const cmp = (l, x) => `<tr><td>${l}</td><td>${x.ok ? x.months + ' மாசம்' : '❌'}</td><td>${x.debt_free_date || '-'}</td><td>₹${fmt(x.total_interest)}</td></tr>`;
+  return `<h2>இந்த மாசம் பணம் எங்க போகணும்</h2><div class="card"><div class="muted small">வருமானம் (salary ₹${fmt(p.salary_inr)} + business avg ₹${fmt(p.business_avg)})</div><div class="big">${money(p.income)}</div>
+  ${p.steps.map((x) => `<div class="row"><span class="grow">${esc(x.step)}</span><b>${money(x.amount)}</b></div>`).join('')}
+  ${p.shortfall ? `<div class="alert red">₹${fmt(p.shortfall)} குறையுது</div>` : ''}
+  <div class="alert ${p.invest_ready ? 'green' : 'yellow'}">${p.invest_ready ? '✅' : '⏳'} ${esc(p.invest_reason)} • SIP date: ${p.sip_date}</div>
+  <div class="muted small">Emergency fund: ₹${fmt(p.emergency.now)} / ₹${fmt(p.emergency.target)}</div><div class="bar"><i style="width:${Math.min(100, p.emergency.target ? p.emergency.now / p.emergency.target * 100 : 100)}%"></i></div></div>
+  <h2>கடன் அடைக்கும் plan</h2><div class="card"><div class="seg"><button class="${O.strategy === 'avalanche' ? '' : 'sec'}" ${act(setPref('debt_strategy', 'avalanche'))}>Avalanche (interest மிச்சம்)</button><button class="${O.strategy === 'snowball' ? '' : 'sec'}" ${act(setPref('debt_strategy', 'snowball'))}>Snowball (சின்னது முதல்ல)</button></div>
+  ${s.debts.length ? `<div class="big">${s.ok ? s.debt_free_date : '❌'}</div><div class="muted small">Debt-free date • மாசம் ₹${fmt(s.monthly_budget)} • ${esc(s.note || '')}</div>
+  <table><tr><th>Plan</th><th>காலம்</th><th>முடியும்</th><th>Interest</th></tr>${cmp('EMI மட்டும்', d.minimum_only)}${cmp('Avalanche', d.avalanche)}${cmp('Snowball', d.snowball)}</table>
+  ${d.months_saved ? `<div class="alert green">Extra ₹${fmt(pr.extra_debt_payment)}/மாசம் கட்டினா ${d.months_saved} மாசம் முன்னாடி முடியும், ₹${fmt(d.interest_saved)} interest மிச்சம்</div>` : ''}
+  <h3>வரிசை</h3>${s.debts.filter((x) => x.date).sort((a, b) => a.months - b.months).map((x) => `<div class="row"><span class="grow">${esc(x.name)}</span><span class="muted small">${x.date}</span></div>`).join('')}` : '<div class="muted">கடன் சேர்த்தா plan வரும்</div>'}
+  ${form([{ k: 'extra_debt_payment', label: 'What-if: மாசம் extra கட்டினா (₹)', type: 'number', val: pr.extra_debt_payment, full: true }], async (x) => { await api('/prefs', { method: 'PUT', body: x }); await refresh(); }, 'கணக்கு போடு')}</div>
+  <div class="card">${debts.map((x) => `<div class="row"><div class="grow"><b>${esc(x.name)}</b><div class="muted small">₹${fmt(x.balance)} • ${x.rate}% • EMI ₹${fmt(x.emi)} • ${x.due_day}ம் தேதி</div></div>${del('debts', x.id)}</div>`).join('')}
+  <details><summary>➕ கடன் சேர்க்க</summary>${form([{ k: 'name', label: 'பெயர்', req: true }, { k: 'balance', label: 'மீதி தொகை ₹', type: 'number', req: true }, { k: 'rate', label: 'Interest % (வருஷம்)', type: 'number' }, { k: 'emi', label: 'EMI ₹', type: 'number' }, { k: 'due_day', label: 'Due தேதி (1-31)', type: 'number', val: 5 }, { k: 'area', label: 'Area', type: 'select', opts: AREA }], saveTo('debts'))}</details>
+  <details><summary>✏️ Balance update</summary>${form([{ k: 'id', label: 'கடன்', type: 'select', opts: debts.map((x) => [x.id, x.name]) }, { k: 'balance', label: 'புது மீதி ₹', type: 'number', req: true }], async (x) => { await api('/t/debts/' + x.id, { method: 'PUT', body: { balance: x.balance } }); toast('✅'); await refresh(); })}</details></div>
+  <h2>எப்போ எடுக்கணும் (Withdraw order)</h2><div class="card">${p.withdraw_order.map((a, i) => `<div class="row"><span>${i + 1}.</span><span class="grow">${esc(a.name)} <span class="pill">${a.kind}</span></span><b>${money(a.value_inr)}</b></div>`).join('') || '<div class="muted">Assets சேர்த்தா வரும்</div>'}<div class="muted small">Tax, exit load குறைவானது முதல்ல; emergency fund கடைசியா.</div></div>
+  <h2>Goals</h2>${O.goals.map((g) => `<div class="card"><div class="row" style="border:0;padding:0"><b class="grow">${esc(g.name)}</b><span class="pill ${g.on_track ? 'ok' : 'warn'}">${g.on_track ? 'on track' : 'பின்னாடி'}</span>${del('goals', g.id)}</div>
+  <div class="muted small">இன்னைக்கு ₹${fmt(g.target_today)} → ${g.date}-ல ₹${fmt(g.target_future)} (inflation சேர்த்து)</div><div class="bar" style="margin:6px 0"><i style="width:${g.progress_pct}%"></i></div><div class="small">சேர்த்தது ₹${fmt(g.saved)} • மாசம் <b>₹${fmt(g.monthly_needed)}</b> வேணும் • ${g.months} மாசம்</div></div>`).join('')}
+  <details class="card"><summary>➕ Goal சேர்க்க</summary>${form([{ k: 'name', label: 'Goal', req: true, ph: 'வீடு / கார் / படிப்பு' }, { k: 'target', label: 'இன்றைய விலை ₹', type: 'number', req: true }, { k: 'target_date', label: 'Target date', type: 'date' }, { k: 'saved', label: 'இதுவரை சேர்த்தது ₹', type: 'number' }, { k: 'priority', label: 'Priority (1=முதல்)', type: 'number', val: 3 }, { k: 'inflation', label: 'Inflation %', type: 'number', val: 6 }], saveTo('goals'))}
+  ${goals.length ? `<h3>Saved update</h3>${form([{ k: 'id', label: 'Goal', type: 'select', opts: goals.map((x) => [x.id, x.name]) }, { k: 'saved', label: 'சேர்த்தது ₹', type: 'number', req: true }], async (x) => { await api('/t/goals/' + x.id, { method: 'PUT', body: { saved: x.saved } }); toast('✅'); await refresh(); })}` : ''}</details>
+  <h2>Retirement</h2><div class="card"><div class="big">₹${fmt(O.retirement.corpus)}</div><div class="muted small">${pr.retire_age} வயசுல மாசம் ₹${fmt(O.retirement.monthly_need_then)} வேணும் (${O.retirement.years} வருஷம் கழிச்சு)</div><div>மாசம் SIP: <b>₹${fmt(O.retirement.monthly_sip)}</b></div>
+  <details><summary>மாற்ற</summary>${form([{ k: 'current_age', label: 'இப்போ வயசு', type: 'number', val: pr.current_age }, { k: 'retire_age', label: 'Retire வயசு', type: 'number', val: pr.retire_age }, { k: 'retire_monthly_need', label: 'மாசம் தேவை (இன்றைய ₹)', type: 'number', val: pr.retire_monthly_need }, { k: 'expected_return', label: 'Return %', type: 'number', val: pr.expected_return }, { k: 'inflation', label: 'Inflation %', type: 'number', val: pr.inflation }], async (x) => { await api('/prefs', { method: 'PUT', body: x }); await refresh(); })}</details></div>
+  <h2>சொத்து / Accounts</h2><div class="card">${assets.map((a) => `<div class="row"><div class="grow"><b>${esc(a.name)}</b> <span class="pill">${a.kind}</span><div class="muted small">${a.area}</div></div><b>${a.currency === 'QAR' ? 'QAR ' : '₹'}${fmt(a.value)}</b>${del('assets', a.id)}</div>`).join('')}
+  <details><summary>➕ சேர்க்க</summary>${form([{ k: 'name', label: 'பெயர்', req: true, ph: 'SBI savings / QNB / FD' }, { k: 'kind', label: 'வகை', type: 'select', opts: [['savings', 'Savings'], ['emergency', 'Emergency fund'], ['cash', 'Cash'], ['fd', 'FD'], ['liquid_mf', 'Liquid MF'], ['equity_mf', 'Equity MF'], ['stocks', 'Stocks'], ['gold', 'Gold'], ['trading_capital', 'Trading capital'], ['other', 'Other']] }, { k: 'value', label: 'மதிப்பு', type: 'number', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'] }, { k: 'area', label: 'Area', type: 'select', opts: AREA }], saveTo('assets'))}</details>
+  ${assets.length ? `<details><summary>✏️ மதிப்பு update</summary>${form([{ k: 'id', label: 'Account', type: 'select', opts: assets.map((x) => [x.id, x.name]) }, { k: 'value', label: 'புது மதிப்பு', type: 'number', req: true }], async (x) => { await api('/t/assets/' + x.id, { method: 'PUT', body: { value: x.value } }); toast('✅'); await refresh(); })}</details>` : ''}</div>`;
+}
+
+// ---------- BUSINESS (Feature 2b) ----------
+async function business() {
+  const [items, dues, moves] = await Promise.all([list('items'), list('dues'), list('stock_moves')]);
+  const st = O.stock; const re = st.filter((s) => s.reorder); const names = Object.fromEntries(items.map((i) => [i.id, i.name]));
+  return `<div class="grid3"><div class="stat"><div class="l">Stock மதிப்பு</div><div class="v">${money(O.stock_value)}</div></div><div class="stat"><div class="l">வரவேண்டியது</div><div class="v pos">${money(O.dues.receivable)}</div></div><div class="stat"><div class="l">கொடுக்கணும்</div><div class="v neg">${money(O.dues.payable)}</div></div></div>
+  <h2>வாங்க வேண்டிய stock</h2><div class="card">${re.length ? re.map((s) => `<div class="row"><div class="grow"><b>${esc(s.name)}</b><div class="muted small">இருப்பு ${s.qty} ${esc(s.unit)}${s.days_cover !== null ? ' • ' + s.days_cover + ' நாள் வரும்' : ''} • நாளுக்கு ${s.daily_sales} விற்பனை${s.best_supplier ? ` • குறைந்த rate: ${esc(s.best_supplier.party)} ₹${s.best_supplier.last_rate}` : ''}</div></div><b>${s.suggest_qty} ${esc(s.unit)}</b></div>`).join('') : '<div class="muted">எல்லாம் போதுமான அளவு இருக்கு ✅</div>'}
+  <div class="muted small">வாங்குறதுக்கு முன்னாடி chat-ல "₹50000 stock வாங்கலாமா?" கேளுங்க — cash flow check பண்ணும்.</div></div>
+  <details class="card" open><summary>➕ வாங்கினது / வித்தது</summary>${items.length ? form([{ k: 'item_id', label: 'Item', type: 'select', opts: items.map((i) => [i.id, i.name]) }, { k: 'kind', label: 'வகை', type: 'select', opts: [['sell', 'விற்பனை'], ['buy', 'வாங்கினது'], ['adjust', 'Adjust (+/-)']] }, { k: 'qty', label: 'எண்ணிக்கை', type: 'number', req: true }, { k: 'rate', label: 'Rate ₹ (ஒன்றுக்கு)', type: 'number' }, { k: 'party', label: 'Client / Supplier' }, { k: 'date', label: 'Date', type: 'date' }], saveTo('stock_moves')) : '<div class="muted">முதல்ல item சேர்க்கணும்</div>'}</details>
+  <h2>Stock</h2><div class="card" style="overflow-x:auto"><table><tr><th>Item</th><th>இருப்பு</th><th>நாள்</th><th>Margin</th><th></th></tr>${st.map((s) => `<tr><td>${esc(s.name)}${s.dead ? ' <span class="pill bad">dead</span>' : ''}${s.reorder ? ' <span class="pill warn">வாங்கு</span>' : ''}</td><td>${s.qty}</td><td>${s.days_cover ?? '-'}</td><td>${s.margin_pct ?? '-'}%</td><td>${del('items', s.id)}</td></tr>`).join('')}</table>
+  <details><summary>➕ புது item</summary>${form([{ k: 'name', label: 'பெயர்', req: true, ph: 'LED Bulb 9W' }, { k: 'unit', label: 'Unit', val: 'pcs' }, { k: 'qty', label: 'இப்போ இருப்பு', type: 'number' }, { k: 'cost', label: 'வாங்கும் விலை ₹', type: 'number' }, { k: 'price', label: 'விற்கும் விலை ₹', type: 'number' }, { k: 'reorder_level', label: 'Reorder level', type: 'number' }, { k: 'gst_rate', label: 'GST %', type: 'number', val: 18 }], saveTo('items'))}</details></div>
+  <h2>Client / Supplier பாக்கி</h2><div class="card">${dues.map((u) => `<div class="row"><div class="grow"><b>${esc(u.party)}</b> <span class="pill ${u.paid ? 'ok' : u.due_date < today() ? 'bad' : ''}">${u.paid ? 'paid' : u.kind === 'receivable' ? 'வரணும்' : 'கொடுக்கணும்'}</span><div class="muted small">₹${fmt(u.amount)} • ${u.due_date} ${esc(u.note)}</div></div>${u.paid ? '' : `<button class="sec" ${act(async () => { await api('/t/dues/' + u.id, { method: 'PUT', body: { paid: 1 } }); toast('✅ Paid'); await refresh(); })}>Paid</button>`}${del('dues', u.id)}</div>`).join('') || '<div class="muted">பாக்கி இல்லை</div>'}
+  <details><summary>➕ சேர்க்க</summary>${form([{ k: 'party', label: 'Client / Supplier', req: true }, { k: 'kind', label: 'வகை', type: 'select', opts: [['receivable', 'Client தரணும்'], ['payable', 'Supplier-க்கு கொடுக்கணும்']] }, { k: 'amount', label: 'தொகை ₹', type: 'number', req: true }, { k: 'due_date', label: 'Due date', type: 'date' }, { k: 'note', label: 'Note', full: true }], saveTo('dues'))}</details></div>
+  <h2>சமீபத்திய stock moves</h2><div class="card">${moves.slice(0, 25).map((x) => `<div class="row"><div class="grow"><div class="t">${esc(names[x.item_id] || '#' + x.item_id)} • ${x.kind} ${x.qty}</div><div class="muted small">${x.date} • ₹${x.rate} • ${esc(x.party)}</div></div>${del('stock_moves', x.id)}</div>`).join('') || '<div class="muted">இல்லை</div>'}</div>`;
+}
+
+// ---------- TRADING (Feature 3) ----------
+async function trading() {
+  const trades = await list('trades'); const t = O.trading; const pr = O.prefs;
+  return `${t.stop_today ? '<div class="alert red">🔴 இன்னைக்கு loss limit தாண்டிடுச்சு — STOP</div>' : ''}${t.stop_week ? '<div class="alert red">🔴 வார loss limit தாண்டிடுச்சு</div>' : ''}
+  <div class="grid2"><div class="stat"><div class="l">இன்னைக்கு</div><div class="v ${cls(t.today)}">₹${fmt(t.today)}</div></div><div class="stat"><div class="l">இந்த வாரம்</div><div class="v ${cls(t.week)}">₹${fmt(t.week)}</div></div><div class="stat"><div class="l">இந்த மாசம்</div><div class="v ${cls(t.month)}">₹${fmt(t.month)}</div></div><div class="stat"><div class="l">மொத்தம்</div><div class="v ${cls(t.total)}">₹${fmt(t.total)}</div></div></div>
+  <div class="card" style="margin-top:10px"><div class="row"><span class="grow">Capital (limit ${pr.trading_capital_pct}% = ₹${fmt(t.capital_limit)})</span><b class="${t.capital > t.capital_limit && t.capital_limit > 0 ? 'neg' : ''}">₹${fmt(t.capital)}</b></div>
+  <div class="row"><span class="grow">Risk per trade (${pr.risk_pct}%)</span><b>₹${fmt(t.risk_per_trade)}</b></div><div class="row"><span class="grow">Daily / Weekly loss limit</span><b>₹${fmt(pr.daily_loss_limit)} / ₹${fmt(pr.weekly_loss_limit)}</b></div>
+  <div class="row"><span class="grow">Win rate • Avg RR</span><b>${t.win_rate}% • ${t.avg_rr ?? '-'}</b></div><div class="row"><span class="grow">Drawdown இப்போ / max</span><b>₹${fmt(t.drawdown_now)} / ₹${fmt(t.max_drawdown)}${t.drawdown_pct !== null ? ` (${t.drawdown_pct}%)` : ''}</b></div>
+  <div class="row"><span class="grow">Charges மொத்தம்</span><b>₹${fmt(t.charges)}</b></div>${t.withdraw_profit ? `<div class="alert green">₹${fmt(t.withdraw_profit)} profit withdraw பண்ணலாம் → கடன் / emergency / investment</div>` : ''}
+  <button class="sec" style="width:100%;margin-top:8px" ${act(async () => { const r = await api('/sync', { method: 'POST' }); toast(r.dhan || r.dhan_error || 'Synced'); await refresh(); })}>🔄 Dhan + Rate sync இப்போ</button></div>
+  <h2>Setup வாரியா</h2><div class="card"><table><tr><th>Setup</th><th>Trades</th><th>Win%</th><th>P&L</th></tr>${t.setups.map((s) => `<tr><td>${esc(s.setup)}</td><td>${s.trades}</td><td>${s.win_rate}%</td><td class="${cls(s.pnl)}">₹${fmt(s.pnl)}</td></tr>`).join('')}</table></div>
+  <details class="card"><summary>➕ Trade சேர்க்க</summary>${form([{ k: 'date', label: 'Date', type: 'date' }, { k: 'symbol', label: 'Symbol', ph: 'NIFTY' }, { k: 'segment', label: 'Segment', type: 'select', opts: [['fno', 'F&O'], ['intraday', 'Intraday equity'], ['delivery_st', 'Delivery <1yr'], ['delivery_lt', 'Delivery >1yr']] }, { k: 'setup', label: 'Setup', ph: 'OB / FVG / Liquidity sweep' }, { k: 'pnl', label: 'P&L ₹ (loss = -)', type: 'number', req: true }, { k: 'charges', label: 'Charges ₹', type: 'number' }, { k: 'note', label: 'Note', full: true }], saveTo('trades'))}</details>
+  ${trades.some((x) => x.source === 'dhan' && !x.setup) ? `<details class="card"><summary>🏷️ Dhan trade-க்கு setup name</summary>${form([{ k: 'id', label: 'Trade', type: 'select', opts: trades.filter((x) => !x.setup).map((x) => [x.id, `${x.date} ${x.symbol} ₹${fmt(x.pnl)}`]) }, { k: 'setup', label: 'Setup', req: true }], async (x) => { await api('/t/trades/' + x.id, { method: 'PUT', body: { setup: x.setup } }); toast('✅'); await refresh(); })}</details>` : ''}
+  <h2>Trades</h2><div class="card">${trades.slice(0, 50).map((x) => `<div class="row"><div class="grow"><div class="t">${esc(x.symbol || '-')} <span class="pill">${esc(x.setup || x.segment)}</span></div><div class="muted small">${x.date} • ${x.source}</div></div><b class="${cls(x.pnl - x.charges)}">₹${fmt(x.pnl - x.charges)}</b>${del('trades', x.id)}</div>`).join('') || '<div class="muted">இன்னும் trade இல்லை</div>'}</div>`;
+}
+
+// ---------- MORE: currency (F6), tax (F5), settings, iPhone setup ----------
+function spark(rows) {
+  if (rows.length < 2) return '';
+  const v = rows.map((r) => r.qar_inr); const mn = Math.min(...v); const mx = Math.max(...v); const w = 300; const h = 60;
+  const pts = v.map((x, i) => `${(i / (v.length - 1) * w).toFixed(1)},${(h - 4 - (mx === mn ? 0.5 : (x - mn) / (mx - mn)) * (h - 8)).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="#75e6c8" stroke-width="2"/></svg><div class="muted small">${rows[0].date} → ${rows[rows.length - 1].date} • min ${mn} • max ${mx}</div>`;
+}
+async function more() {
+  const segs = [['fx', '💱 Rate'], ['tax', '🧾 Tax'], ['iphone', '📱 iPhone'], ['settings', '⚙️ Settings']];
+  const head = `<div class="seg" style="margin-top:8px">${segs.map(([k, l]) => `<button class="${sub === k ? '' : 'sec'}" ${act(() => { sub = k; render(); })}>${l}</button>`).join('')}</div>`;
+  const pr = O.prefs;
+  if (sub === 'fx') {
+    const f = O.fx_info; const rem = await list('remittances');
+    return head + `<div class="card"><div class="muted small">1 QAR =</div><div class="big">₹${f.latest}</div><div>30 நாள் avg ₹${f.avg30} • 90 நாள் avg ₹${f.avg90}</div><div class="alert ${/நல்ல/.test(f.verdict) ? 'green' : /குறைவு/.test(f.verdict) ? 'yellow' : 'green'}" style="margin-top:8px">${esc(f.verdict)}</div>${spark(f.history)}
+    ${form([{ k: 'rate_target', label: 'இந்த rate தாண்டினா alert (0 = off)', type: 'number', val: pr.rate_target, full: true }], async (x) => { await api('/prefs', { method: 'PUT', body: x }); await refresh(); }, 'Save')}</div>
+    <h2>Remittance</h2><div class="card"><div class="muted small">இந்த வருஷம் அனுப்பினது QAR ${fmt(f.year_sent_qar)} • fee QAR ${fmt(f.year_fee_qar)}</div>${f.services.map((s) => `<div class="row"><span class="grow">${esc(s.service)} (${s.count})</span><b>₹${s.effective_rate}/QAR</b></div>`).join('')}
+    ${rem.slice(0, 20).map((r) => `<div class="row"><div class="grow">${r.date} • ${esc(r.service)}</div><span>QAR ${fmt(r.qar)} → ₹${fmt(r.inr)}</span>${del('remittances', r.id)}</div>`).join('')}
+    <details><summary>➕ அனுப்பினதை பதிவு</summary>${form([{ k: 'date', label: 'Date', type: 'date' }, { k: 'service', label: 'Service', ph: 'Al Zaman / QNB / app' }, { k: 'qar', label: 'QAR அனுப்பினது', type: 'number', req: true }, { k: 'inr', label: '₹ கிடைச்சது', type: 'number', req: true }, { k: 'fee_qar', label: 'Fee QAR', type: 'number' }], saveTo('remittances'))}</details></div>`;
+  }
+  if (sub === 'tax') {
+    const t = O.tax; const days = await list('india_days');
+    return head + `<div class="card"><b>${t.fy}</b><div class="row"><span class="grow">India-ல நாள்</span><b>${t.india_days}</b></div><div class="alert ${t.india_days >= 120 ? 'yellow' : 'green'}">${esc(t.residency_note)}</div>
+    <h3>Trading (FY)</h3>${Object.entries(t.trading).map(([k, v]) => `<div class="row"><span class="grow">${k}</span><b class="${cls(v)}">₹${fmt(v)}</b></div>`).join('')}<div class="muted small">F&O turnover (approx) ₹${fmt(t.fno_turnover_approx)}</div>
+    <h3>GST இந்த மாசம்</h3><div class="row"><span class="grow">Output / Input</span><b>₹${fmt(t.gst_month.output)} / ₹${fmt(t.gst_month.input)}</b></div><div class="row"><span class="grow">கட்ட வேண்டியது (due ${t.gst_month.due})</span><b>₹${fmt(t.gst_month.payable)}</b></div>
+    <h3>Dates</h3>${t.advance_tax_next ? `<div class="row"><span class="grow">Advance tax</span><b>${t.advance_tax_next.date} (${t.advance_tax_next.cumulative})</b></div>` : ''}<div class="row"><span class="grow">ITR due</span><b>${t.itr_due}</b></div>
+    <div class="muted small">${esc(t.note)}</div></div>
+    <h2>India-ல இருந்த நாட்கள்</h2><div class="card">${days.map((d) => `<div class="row"><span class="grow">${d.from_date} → ${d.to_date}</span>${del('india_days', d.id)}</div>`).join('')}${form([{ k: 'from_date', label: 'From', type: 'date' }, { k: 'to_date', label: 'To', type: 'date' }], saveTo('india_days'), 'சேர்')}</div>`;
+  }
+  if (sub === 'iphone') {
+    const ak = await api('/apikey'); const dh = await api('/dhan');
+    const standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    return head + `<h2>1. Home Screen-ல install</h2><div class="card">${standalone ? '✅ App mode-ல ஓடுது' : 'Safari-ல <b>Share ⬆️ → Add to Home Screen</b> பண்ணுங்க. அப்புறம் Home Screen icon-ல இருந்து open பண்ணுங்க.'}</div>
+    <h2>2. Notifications</h2><div class="card"><div class="muted small">Home Screen app-ல இருந்து மட்டும் வேலை செய்யும் (iOS 16.4+).</div><div class="grid2" style="margin-top:8px"><button ${act(enablePush)}>🔔 On பண்ணு</button><button class="sec" ${act(async () => { const r = await api('/push/test', { method: 'POST' }); toast(r.sent ? '✅ Sent' : 'Subscription இல்லை'); })}>Test</button></div></div>
+    <h2>3. Bank SMS auto (Shortcuts)</h2><div class="card"><div>Keys: ${ak.count}</div><button style="width:100%;margin:8px 0" ${act(async () => { const r = await api('/apikey', { method: 'POST', body: {} }); $('#keyout').innerHTML = `<p>இந்த key-ஐ copy பண்ணுங்க (திரும்ப காட்டாது):</p><code>${esc(r.key)}</code>`; })}>🔑 புது Shortcuts key</button><div id="keyout"></div>
+    <ol class="small"><li>Shortcuts app → <b>Automation</b> → <b>+</b> → <b>Message</b></li><li>Sender: உங்க bank (உதா: QNB, SBI, HDFC) • <b>Run Immediately</b></li><li>Action: <b>Get Contents of URL</b><br>URL: <code>${esc(location.origin)}/api/sms</code><br>Method: <b>POST</b> • Headers: <code>X-Logu-Key</code> = உங்க key<br>Request Body: JSON → <code>text</code> = <b>Shortcut Input</b> (Message content)</li><li>ஒவ்வொரு bank-க்கும் ஒரு automation. OTP SMS தானா skip ஆகும்.</li></ol>
+    <button class="sec" style="width:100%" ${act(async () => { if (!confirm('எல்லா keys-ம் delete?')) return; await api('/apikey', { method: 'DELETE' }); render(); })}>எல்லா keys-ம் நீக்கு</button></div>
+    <h2>4. Dhan auto sync</h2><div class="card">${dh.enc_key ? '' : '<div class="alert yellow">Cloudflare-ல ENC_KEY secret set பண்ணணும் (README பாருங்க)</div>'}<div>Status: ${dh.set ? '✅ Connected' : '❌ இல்லை'}</div>
+    ${form([{ k: 'client_id', label: 'Dhan Client ID', req: true }, { k: 'token', label: 'Access Token', type: 'password', req: true }], async (x) => { await api('/dhan', { method: 'PUT', body: x }); toast('✅ Saved (encrypted)'); render(); }, 'Save')}<div class="muted small">Dhan web → Profile → DhanHQ Trading APIs → Access token. Token expire ஆனா புதுசு போடுங்க. தினமும் 4PM IST-க்கு தானா sync.</div></div>`;
+  }
+  const L = { salary_qar: 'Salary (QAR/மாசம்)', salary_day: 'Salary தேதி', monthly_essentials_inr: 'அவசிய செலவு ₹/மாசம் (EMI தவிர)', emergency_months: 'Emergency fund (மாசம்)', invest_rate_threshold: 'இந்த % மேல கடன் முதல்ல அடை', fx_fallback: 'QAR→INR (live rate இல்லன்னா)', risk_pct: 'Risk per trade %', daily_loss_limit: 'Daily loss limit ₹', weekly_loss_limit: 'Weekly loss limit ₹', trading_capital_pct: 'Trading capital limit %', profit_target: 'மாசம் profit target ₹', drawdown_alert_pct: 'Drawdown alert %', stock_target_days: 'எத்தனை நாளுக்கு stock', stock_lead_days: 'Supplier lead days', dead_stock_days: 'Dead stock நாள்', gst_due_day: 'GST due தேதி', nri_days_warn: 'India நாள் warning', alert_emi_days: 'EMI alert (நாள் முன்)' };
+  return head + `<h2>Settings</h2><div class="card">${form(Object.entries(L).map(([k, l]) => ({ k, label: l, type: 'number', val: pr[k] })), async (x) => { await api('/prefs', { method: 'PUT', body: x }); toast('✅ Saved'); await refresh(); })}</div>
+  <h2>Data</h2><div class="card"><a class="btn" style="display:block;text-align:center;text-decoration:none" href="/api/export.csv">⬇️ Excel/CSV export</a>
+  <details><summary>⬆️ CSV import (bank statement / Excel)</summary><div class="muted small">Columns: date,area,kind,amount,currency,category,note (amount மைனஸ்னா செலவு)</div>${form([{ k: 'csv', label: 'CSV paste பண்ணுங்க', type: 'textarea', full: true }], async (x) => { const r = await api('/import', { method: 'POST', body: x }); toast(`✅ ${r.imported} imported, ${r.skipped} skipped`); await refresh(); }, 'Import')}</details></div>
+  <h2>Security</h2><div class="card">${form([{ k: 'old', label: 'பழைய password', type: 'password', req: true }, { k: 'new', label: 'புது password', type: 'password', req: true }], async (x) => { await api('/auth/password', { method: 'POST', body: x }); toast('✅ Password மாறிடுச்சு'); }, 'Password மாற்று')}
+  <div class="grid2" style="margin-top:10px"><button class="sec" ${act(async () => { await api('/auth/logout', { method: 'POST' }); showLogin(); })}>Logout</button><button class="sec" ${act(async () => { if (!confirm('எல்லா device-லயும் logout?')) return; await api('/auth/logout-all', { method: 'POST' }); showLogin(); })}>எல்லா device logout</button></div></div>
+  <p class="muted small center">Logu AI CFO • data உங்க Cloudflare account-ல மட்டும்</p>`;
+}
+
+async function enablePush() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) { toast('Home Screen app-ல இருந்து open பண்ணுங்க (iOS 16.4+)'); return; }
+  const perm = await Notification.requestPermission(); if (perm !== 'granted') { toast('Permission கொடுக்கல'); return; }
+  const reg = await navigator.serviceWorker.ready; const { key } = await api('/push/key');
+  const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((key.length + 3) % 4)), (c) => c.charCodeAt(0));
+  const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+  await api('/push/subscribe', { method: 'POST', body: { sub: s.toJSON() } }); toast('🔔 Notifications on');
+}
+
+async function boot() {
+  try {
+    const st = await api('/auth/state');
+    if (!st.logged) return showLogin();
+    document.body.classList.remove('nologin'); shell(); await refresh();
+  } catch (e) { if (e.message !== 'login') $('#app').innerHTML = `<div class="center">❌ ${esc(e.message)}<br><button ${act(boot)}>மீண்டும்</button></div>`; }
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+boot();

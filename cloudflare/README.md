@@ -1,0 +1,59 @@
+# Logu AI CFO — Free Cloudflare + iPhone App
+
+முழுக்க **₹0 செலவு**: Cloudflare Workers (free) + D1 database (free) + Cron (free) + iPhone PWA (Add to Home Screen).
+Developer Mode இல்லை, App Store இல்லை, Apple fee இல்லை.
+
+## இதுல என்ன இருக்கு
+
+| Feature | என்ன பண்ணும் |
+|---|---|
+| 1. Money Dashboard | Personal / Business / Trading — இந்த மாசம் வந்தது, போனது, மிச்சம்; Net worth INR + QAR |
+| 2. Debt + Cash flow | Avalanche / Snowball, debt-free date, what-if extra payment, சம்பளம் வந்தவுடன் பணம் எங்க போகணும், invest signal, SIP date, withdraw order |
+| 2b. Stock purchase | Sales speed, எத்தனை நாள் stock வரும், reorder alert, எவ்வளவு வாங்கணும், supplier rate compare, dead stock, client/supplier பாக்கி |
+| 3. Trading | Risk per trade, daily/weekly loss limit STOP, drawdown, setup வாரியா P&L, Dhan auto sync, profit withdraw alert |
+| 4. Goals | Inflation சேர்த்த target, மாசம் எவ்வளவு, on-track check, retirement corpus + SIP |
+| 5. Tax | NRI நாள் count, trading segment வாரியா P&L, GST estimate, advance tax / ITR dates |
+| 6. Currency | QAR→INR live rate (தானா), 30/90 நாள் avg, rate target alert, remittance service compare |
+| 7. Alerts + Chat | 🔴🟡🟢 alerts, iPhone push notification, காலை summary, Tamil/English chat ("petrol 50 QAR", "2L stock வாங்கலாமா?") |
+| 8. Automation | Bank SMS → Shortcuts → தானா entry; Dhan + rate cron; CSV import/export |
+
+AI brain இல்லாமலே எல்லா கணக்கும் வேலை செய்யும் (rule-based). பணம் அனுப்புறது/வாங்குறது எதையும் app தானா பண்ணாது.
+
+## Setup (ஒரு தடவை, ~15 நிமிஷம், command line வேண்டாம்)
+
+1. **Cloudflare free account**: <https://dash.cloudflare.com/sign-up> (email மட்டும் போதும்).
+2. **Workers & Pages → Create → Import a repository** → GitHub connect → `Logu-AI-CFO` repo select.
+   - Production branch: `cloudflare-pwa`
+   - **Root directory: `cloudflare`**
+   - Build command: காலியா விடுங்க • Deploy command: `npx wrangler deploy`
+   - **Deploy** அழுத்துங்க. D1 database (`logu-cfo`) தானா உருவாகும்.
+3. Deploy முடிஞ்சதும் Worker → **Settings → Variables and Secrets → Add** (type: **Secret**):
+   - `SETUP_CODE` = நீங்க மட்டும் தெரிஞ்ச ஒரு code (முதல் password set பண்ண வேணும் — வேற யாரும் உங்க app-ஐ claim பண்ண முடியாது)
+   - `ENC_KEY` = நீளமான random text (Dhan token encrypt பண்ண)
+4. iPhone **Safari**-ல `https://logu-ai-cfo.<your-name>.workers.dev` open → Setup code + password set.
+5. **Share ⬆️ → Add to Home Screen** → Home Screen icon-ல இருந்து open.
+6. App-ல **More → 📱 iPhone**:
+   - 🔔 Notifications **On**
+   - 🔑 Shortcuts key உருவாக்கி, அங்க காட்டுற steps படி Bank SMS automation (ஒவ்வொரு bank-க்கும் ஒன்னு, **Run Immediately**)
+   - Dhan Client ID + Access token save
+
+### D1 தானா உருவாகலன்னா
+Storage & Databases → D1 → Create `logu-cfo` → Worker → Settings → Bindings → Add → D1 database → Variable name `DB` → Save. Tables app முதல் தடவை open ஆகும்போது தானா உருவாகும்.
+
+## Automatic schedules (UTC)
+- ஒவ்வொரு 6 மணி நேரமும்: QAR→INR rate + புது alerts push
+- 03:00 UTC (Qatar 6AM): காலை summary
+- திங்கள்–வெள்ளி 10:30 UTC (India 4PM): Dhan P&L + fund sync
+
+## Security
+- Password: PBKDF2 hash, 5 தப்பு try → 15 நிமிஷம் lock, HttpOnly Secure cookie, CSRF header
+- Dhan token: AES-GCM encrypted (`ENC_KEY`)
+- SMS endpoint: தனி key (hash மட்டும் save)
+- Financial data repo-ல இல்லை — உங்க Cloudflare D1-ல மட்டும்
+
+## Developer
+```
+cd cloudflare && npm install
+npm test            # calculation + SMS/chat parser tests
+npx wrangler dev    # local
+```

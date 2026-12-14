@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as C from '../src/calc.js';
+import { parseBankSms, parseChatEntry, chatIntent } from '../src/text.js';
+
+const P = C.DEFAULT_PREFS;
+
+test('debt plan: avalanche beats minimum, snowball pays smallest first', () => {
+  const debts = [
+    { id: 1, name: 'Card', balance: 50000, rate: 36, emi: 3000 },
+    { id: 2, name: 'Personal', balance: 200000, rate: 14, emi: 7000 },
+    { id: 3, name: 'Gold', balance: 20000, rate: 9, emi: 2000 },
+  ];
+  const c = C.debtCompare(debts, 5000, '2026-12-14');
+  assert.ok(c.avalanche.ok && c.snowball.ok && c.minimum_only.ok);
+  assert.ok(c.avalanche.months < c.minimum_only.months);
+  assert.ok(c.avalanche.total_interest <= c.snowball.total_interest);
+  const card = c.avalanche.debts.find((d) => d.name === 'Card');
+  const gold = c.snowball.debts.find((d) => d.name === 'Gold');
+  assert.ok(card.months <= c.avalanche.debts.find((d) => d.name === 'Personal').months);
+  assert.ok(gold.months <= c.snowball.debts.find((d) => d.name === 'Card').months);
+});
+
+test('debt plan flags EMI below interest', () => {
+  const r = C.debtPlan([{ id: 1, name: 'X', balance: 100000, rate: 24, emi: 1000 }], 0);
+  assert.equal(r.ok, false);
+});
+
+test('cash plan waterfall', () => {
+  const prefs = { ...P, salary_qar: 10000, monthly_essentials_inr: 50000, emergency_months: 3 };
+  const p = C.cashPlan({ prefs, debts: [{ balance: 50000, rate: 36, emi: 5000 }], assets: [{ kind: 'emergency', value: 1000000, currency: 'INR', name: 'EF' }], txns: [], fx: 23, today: '2026-12-14' });
+  assert.equal(p.income, 230000);
+  assert.equal(p.emergency.gap, 0);
+  assert.equal(p.steps[3].amount, 50000); // high-interest debt gets extra
+  assert.equal(p.steps[4].amount, 230000 - 5000 - 50000 - 50000);
+  assert.equal(p.invest_ready, false);
+  assert.equal(C.affordability(10000, p).ok, true);
+  assert.equal(C.affordability(10000000, p).ok, false);
+});
+
+test('stock plan reorder + supplier', () => {
+  const items = [{ id: 1, name: 'LED 9W', unit: 'pcs', qty: 20, cost: 50, price: 70, reorder_level: 30 }];
+  const moves = [
+    { item_id: 1, date: '2026-12-01', kind: 'sell', qty: 60, rate: 70 },
+    { item_id: 1, date: '2026-11-20', kind: 'buy', qty: 80, rate: 52, party: 'A' },
+    { item_id: 1, date: '2026-11-25', kind: 'buy', qty: 10, rate: 48, party: 'B' },
+  ];
+  const [s] = C.stockPlan(items, moves, '2026-12-14', P);
+  assert.equal(s.reorder, true);
+  assert.equal(s.daily_sales, 2);
+  assert.ok(s.suggest_qty >= 54);
+  assert.equal(s.best_supplier.party, 'B');
+});
+
+test('trading stats + stop', () => {
+  const trades = [
+    { id: 1, date: '2026-12-14', pnl: -6000, charges: 100, setup: 'OB' },
+    { id: 2, date: '2026-12-10', pnl: 9000, charges: 100, setup: 'FVG' },
+  ];
+  const t = C.tradingStats(trades, '2026-12-14', P, 100000);
+  assert.equal(t.today, -6100);
+  assert.equal(t.stop_today, true);
+  assert.equal(t.win_rate, 50);
+  assert.equal(t.risk_per_trade, 1000);
+});
+
+test('goals + tax + fmt', () => {
+  const g = C.goalsPlan([{ id: 1, name: 'House', target: 5000000, target_date: '2031-12-14', saved: 0, priority: 1, inflation: 6, created: '2026-12-14' }], '2026-12-14', P);
+  assert.ok(g[0].target_future > 6500000 && g[0].monthly_needed > 0);
+  const tx = C.taxSummary({ trades: [], moves: [], items: [], indiaDays: [{ from_date: '2026-05-01', to_date: '2026-05-30' }], today: '2026-12-14', prefs: P });
+  assert.equal(tx.india_days, 30); assert.equal(tx.fy, 'FY 2026-27'); assert.equal(tx.advance_tax_next.date, '2026-12-15');
+  assert.equal(C.fmt(12345678), '1,23,45,678');
+});
+
+test('bank sms parsing', () => {
+  let s = parseBankSms('Rs.1,250.00 debited from A/c XX1234 on 14-12-26 to VPA swiggy@icici. Avl Bal Rs 5,000');
+  assert.equal(s.amount, 1250); assert.equal(s.kind, 'out'); assert.equal(s.currency, 'INR'); assert.equal(s.category, 'food');
+  s = parseBankSms('Your account has been credited with QAR 9,500.00 Salary');
+  assert.equal(s.amount, 9500); assert.equal(s.kind, 'in'); assert.equal(s.currency, 'QAR');
+  s = parseBankSms('Purchase of QAR 45.50 at WOQOD PETROL STATION with card ending 1234');
+  assert.equal(s.kind, 'out'); assert.equal(s.category, 'fuel');
+  assert.equal(parseBankSms('Your OTP is 123456 for Rs 500'), null);
+  assert.equal(parseBankSms('EMI of Rs 5000 will be debited on 5th'), null);
+});
+
+test('chat parsing', () => {
+  let e = parseChatEntry('petrol 50 QAR');
+  assert.deepEqual([e.amount, e.currency, e.kind, e.area], [50, 'QAR', 'out', 'personal']);
+  e = parseChatEntry('sales 25000');
+  assert.deepEqual([e.kind, e.area], ['in', 'business']);
+  e = parseChatEntry('சம்பளம் 9000 QAR வந்தது');
+  assert.equal(e.kind, 'in');
+  assert.equal(chatIntent('2L stock வாங்கலாமா').amount, 200000);
+  assert.equal(chatIntent('கடன் எப்போ முடியும்').intent, 'debt');
+  assert.equal(chatIntent('இந்த மாசம் மிச்சம்?').intent, 'month');
+});

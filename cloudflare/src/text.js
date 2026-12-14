@@ -1,0 +1,81 @@
+// Bank SMS parser + rule-based Tamil/English chat (no AI model needed)
+
+const AMT = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+const CUR = '(rs\\.?|inr|₹|qar|qr)';
+
+function num(s) { return parseFloat(String(s).replace(/,/g, '')); }
+function cur(s) { s = s.toLowerCase(); return s.startsWith('q') ? 'QAR' : 'INR'; }
+
+export function parseBankSms(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  const low = t.toLowerCase();
+  if (!t || /\botp\b|one time password|verification code/.test(low)) return null;
+  const m = new RegExp(CUR + '\\s*' + AMT, 'i').exec(t) || new RegExp(AMT + '\\s*' + CUR, 'i').exec(t);
+  if (!m) return null;
+  let amount; let currency;
+  if (/^[0-9]/.test(m[1])) { amount = num(m[1]); currency = cur(m[2]); } else { amount = num(m[2]); currency = cur(m[1]); }
+  if (!(amount > 0)) return null;
+  const outWords = /(debited|debit|spent|purchase|paid|withdrawn|withdrawal|sent|transferred to|payment of|deducted|pos\b|atm)/;
+  const inWords = /(credited|credit(?:ed)? to|received|deposited|refund|reversed|salary)/;
+  const io = low.search(outWords); const ii = low.search(inWords);
+  let kind;
+  if (io >= 0 && (ii < 0 || io < ii)) kind = 'out'; else if (ii >= 0) kind = 'in'; else return null;
+  if (/(will be debited|is due|due on|requested|bill generated|minimum due)/.test(low)) return null; // reminders, not transactions
+  let party = '';
+  const pm = /(?:\bat\b|\bto\b|vpa|\bfrom\b|info[:\-]?)\s+([A-Za-z0-9@&.\- ]{3,40})/i.exec(t);
+  if (pm) party = pm[1].replace(/\s+(on|ref|avl|avbl|bal|upi|txn|dated?|with|using|card|via)\b.*$/i, '').trim();
+  return { amount, currency, kind, party, category: guessCategory(low + ' ' + party.toLowerCase()) };
+}
+
+const CATS = [
+  ['fuel', /(petrol|diesel|fuel|woqod|bpcl|hpcl|indian oil|பெட்ரோல்)/],
+  ['food', /(swiggy|zomato|talabat|restaurant|hotel|cafe|food|snoonu|சாப்பாடு)/],
+  ['grocery', /(lulu|carrefour|grocery|supermarket|dmart|bigbasket|monoprix|மளிகை)/],
+  ['rent', /(rent|வாடகை)/],
+  ['bills', /(ooredoo|vodafone|jio|airtel|kahramaa|electricity|recharge|bill|eb\b)/],
+  ['transfer', /(remit|exchange|transfer|neft|imps|rtgs|western union|al zaman|al fardan|ட்ரான்ஸ்பர்)/],
+  ['shopping', /(amazon|flipkart|noon|shopping|mall)/],
+  ['emi', /(emi|loan|கடன்)/],
+  ['salary', /(salary|சம்பளம்)/],
+  ['medical', /(pharmacy|hospital|clinic|medical|மருந்து)/],
+];
+export function guessCategory(s) { for (const [c, re] of CATS) if (re.test(s)) return c; return 'other'; }
+
+// ---- chat ----
+const IN_WORDS = /(salary|சம்பளம்|வந்தது|வந்துச்சு|received|income|credit|sales|sale|விற்பனை|வித்தது|profit|லாபம்|கிடைச்சது)/i;
+const BIZ_WORDS = /(sales|sale|stock|purchase|client|supplier|shop|கடை|business|விற்பனை|வித்தது|சரக்கு|bill)/i;
+const TRD_WORDS = /(trade|trading|dhan|nifty|banknifty|option|f&o|fno)/i;
+
+export function parseChatEntry(msg) {
+  const m = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|l|lakh|லட்சம்|ஆயிரம்)?\s*(qar|qr|ரியால்|riyal|inr|rs|ரூ|₹)?/i.exec(msg);
+  if (!m) return null;
+  let amount = num(m[1]);
+  const mult = (m[2] || '').toLowerCase();
+  if (mult === 'k' || mult === 'ஆயிரம்') amount *= 1000; if (mult === 'l' || mult === 'lakh' || mult === 'லட்சம்') amount *= 100000;
+  const currency = /(qar|qr|ரியால்|riyal)/i.test(msg) ? 'QAR' : 'INR';
+  const kind = IN_WORDS.test(msg) ? 'in' : 'out';
+  const area = TRD_WORDS.test(msg) ? 'trading' : BIZ_WORDS.test(msg) ? 'business' : 'personal';
+  const note = msg.replace(m[0], '').replace(/\s+/g, ' ').trim();
+  return { amount, currency, kind, area, note, category: guessCategory(msg.toLowerCase()) };
+}
+
+// Returns {intent, ...}
+export function chatIntent(msg) {
+  const s = msg.toLowerCase().trim();
+  if (/^(help|உதவி|\?|என்ன பண்ண முடியும்)/.test(s)) return { intent: 'help' };
+  const buy = /(வாங்கலாமா|can i (buy|spend|afford)|afford|செலவு பண்ணலாமா|purchase பண்ணலாமா)/.test(s);
+  const amt = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|l|lakh|லட்சம்|ஆயிரம்)?/i.exec(s);
+  if (buy && amt) { let a = num(amt[1]); const u = (amt[2] || '').toLowerCase(); if (u === 'k' || u === 'ஆயிரம்') a *= 1000; if (u === 'l' || u === 'lakh' || u === 'லட்சம்') a *= 100000; return { intent: 'afford', amount: a }; }
+  if (/(கடன்|debt|loan|emi)/.test(s) && /(எப்போ|when|முடியும்|free|plan)/.test(s)) return { intent: 'debt' };
+  if (/(மிச்சம்|balance|saving|சேமிப்பு|இந்த மாசம்|this month)/.test(s) && !amt) return { intent: 'month' };
+  if (/(stock|சரக்கு|reorder)/.test(s) && !amt) return { intent: 'stock' };
+  if (/(alert|இன்னைக்கு|today|என்ன பண்ணணும்)/.test(s) && !amt) return { intent: 'alerts' };
+  if (/(rate|exchange|ரேட்|அனுப்பலாமா)/.test(s) && !amt) return { intent: 'fx' };
+  if (/(invest|முதலீடு|sip)/.test(s) && !amt) return { intent: 'invest' };
+  if (/(tax|வரி|gst|nri)/.test(s) && !amt) return { intent: 'tax' };
+  if (/(trading|p&l|pnl|trade)/.test(s) && !amt) return { intent: 'trading' };
+  if (/(net worth|சொத்து|மொத்தம்)/.test(s)) return { intent: 'networth' };
+  if (/(goal|retire|இலக்கு)/.test(s) && !amt) return { intent: 'goals' };
+  if (amt) return { intent: 'entry' };
+  return { intent: 'unknown' };
+}

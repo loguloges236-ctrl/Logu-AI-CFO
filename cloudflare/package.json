@@ -1,0 +1,1 @@
+{"type":"module","private":true,"name":"logu-ai-cfo-cloudflare","scripts":{"test":"node --test test/calc.test.mjs","dev":"wrangler dev","deploy":"wrangler deploy"},"devDependencies":{"wrangler":"^4.0.0"}}
