@@ -50,3 +50,9 @@ nav a.on{color:var(--acc)}
 .login{max-width:360px;margin:12vh auto;padding:20px}.login img{width:72px;border-radius:18px;display:block;margin:0 auto 12px}
 code{background:var(--card2);padding:2px 6px;border-radius:6px;font-size:12px;word-break:break-all}
 svg.spark{width:100%;height:60px}
+
+#report{position:fixed;inset:0;z-index:30;background:#fff;color:#111;overflow:auto;padding:calc(12px + env(safe-area-inset-top)) 16px 40px}
+#report .repbar{display:flex;gap:8px;position:sticky;top:0;background:#fff;padding:6px 0 10px}
+#report h1{font-size:20px;margin:4px 0}#report h2{color:#0b6b52;margin:2px 0 8px}#report h3{font-size:15px;margin:16px 0 6px;color:#0b6b52}
+#report table{font-size:13px}#report th,#report td{border-bottom:1px solid #ddd;color:#111}#report .muted{color:#666}
+@media print{body.reporting>*:not(#report){display:none!important}#report{position:static;padding:0}#report .repbar{display:none}body{background:#fff}}

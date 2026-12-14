@@ -123,3 +123,18 @@ test('chat balance vs entry', () => {
   assert.equal(chatIntent('petrol 50 QAR').intent, 'entry');
   assert.equal(parseChatEntry('sambalam 9000 QAR vanthuchu').kind, 'in');
 });
+
+import { parseStatementRows, parsePdfLines, parseDate } from '../public/lib/statement.js';
+test('statement parsing', () => {
+  assert.equal(parseDate('14/12/2026'), '2026-12-14');
+  assert.equal(parseDate('05-Dec-26'), '2026-12-05');
+  assert.equal(parseDate(46005), '2025-12-14');
+  const rows = [['HDFC BANK'], ['Statement of account'], ['Date', 'Narration', 'Chq./Ref.No.', 'Value Dt', 'Withdrawal Amt.', 'Deposit Amt.', 'Closing Balance'],
+    ['01/12/26', 'UPI-SWIGGY-123', '0001', '01/12/26', '450.00', '', '10,550.00'], ['02/12/26', 'NEFT SALARY', '0002', '02/12/26', '', '50,000.00', '60,550.00'], ['', 'total', '', '', '', '', '']];
+  const p = parseStatementRows(rows);
+  assert.equal(p.length, 2); assert.deepEqual([p[0].kind, p[0].amount, p[1].kind, p[1].amount], ['out', 450, 'in', 50000]);
+  const q = parseStatementRows([['Transaction Date', 'Description', 'Amount', 'Type'], ['2026-12-03', 'LULU', '120.50', 'DR'], ['2026-12-04', 'SALARY', '9,000.00', 'CR']]);
+  assert.deepEqual(q.map((x) => x.kind), ['out', 'in']);
+  const pdf = parsePdfLines(['Opening Balance 10,000.00', '01/12/2026 UPI/SWIGGY/123 450.00 9,550.00', '02/12/2026 NEFT SALARY ACME 50,000.00 59,550.00', 'Page 1 of 2']);
+  assert.deepEqual(pdf.map((x) => [x.kind, x.amount]), [['out', 450], ['in', 50000]]);
+});

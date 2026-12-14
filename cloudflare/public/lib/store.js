@@ -220,3 +220,31 @@ export async function processInbox() {
   return n;
 }
 export function viewData() { return { ...S.data, fxRows: S.fxRows, rate_target: S.rateTarget }; }
+
+// ---------- statement import (dedupe against existing entries) ----------
+export async function importTxns(txns) {
+  const seen = new Set(S.data.txns.map((t) => `${t.date}|${Math.round(t.amount * 100)}|${t.kind}`));
+  const dirty = []; let added = 0; let dup = 0;
+  for (const t of txns) {
+    const k = `${t.date}|${Math.round(t.amount * 100)}|${t.kind}`;
+    if (seen.has(k)) { dup++; continue; }
+    try { const r = await add('txns', t, { noSave: true, source: 'statement' }); dirty.push(...r.dirty); seen.add(k); added++; } catch { /* skip bad row */ }
+  }
+  if (dirty.length) await save(dirty);
+  return { added, dup };
+}
+
+// ---------- encrypted backup (file stays encrypted; only your Face ID / password can open it) ----------
+export async function backupJson() {
+  const rows = await api('/vault');
+  return JSON.stringify({ app: 'logu-ai-cfo', v: 1, created: new Date().toISOString(), vault: rows });
+}
+export async function restoreBackup(text) {
+  const b = JSON.parse(text);
+  if (b.app !== 'logu-ai-cfo' || !Array.isArray(b.vault)) throw new Error('இது Logu CFO backup file இல்லை');
+  for (const r of b.vault) await Z.openJson(S.keys.vault, r.blob); // throws if it belongs to other keys
+  const cur = await api('/vault'); const ver = Object.fromEntries(cur.map((r) => [r.name, r.ver]));
+  for (const r of b.vault) await api('/vault/' + r.name, { method: 'PUT', body: { ver: ver[r.name] || 0, blob: r.blob } });
+  await loadAll();
+  return b.vault.length;
+}

@@ -1,6 +1,8 @@
 // Logu AI CFO — iPhone PWA (vanilla JS, no build step). Zero-knowledge: data is decrypted only here.
 import * as St from './lib/store.js';
 import { computeAll, chatReply, upcomingNotes } from './lib/compute.js';
+import { parseStatementRows, parsePdfLines, toTxns } from './lib/statement.js';
+import { monthSummary, fmt as fmtI } from './lib/calc.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => { const v = Math.round(Number(n) || 0); const neg = v < 0; const s = String(Math.abs(v)); const l3 = s.slice(-3); const r = s.slice(0, -3); return (neg ? '-' : '') + (r ? r.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + l3 : l3); };
@@ -257,8 +259,14 @@ async function more() {
   }
   const L = { salary_qar: 'Salary (QAR/மாசம்)', salary_day: 'Salary தேதி', monthly_essentials_inr: 'அவசிய செலவு ₹/மாசம் (EMI தவிர)', emergency_months: 'Emergency fund (மாசம்)', invest_rate_threshold: 'இந்த % மேல கடன் முதல்ல அடை', fx_fallback: 'QAR→INR (live rate இல்லன்னா)', risk_pct: 'Risk per trade %', daily_loss_limit: 'Daily loss limit ₹', weekly_loss_limit: 'Weekly loss limit ₹', trading_capital_pct: 'Trading capital limit %', profit_target: 'மாசம் profit target ₹', drawdown_alert_pct: 'Drawdown alert %', stock_target_days: 'எத்தனை நாளுக்கு stock', stock_lead_days: 'Supplier lead days', dead_stock_days: 'Dead stock நாள்', gst_due_day: 'GST due தேதி', nri_days_warn: 'India நாள் warning', alert_emi_days: 'EMI alert (நாள் முன்)' };
   return head + `<h2>Settings</h2><div class="card">${form(Object.entries(L).map(([k, l]) => ({ k, label: l, type: 'number', val: pr[k] })), async (x) => { await St.setPrefs(x); toast('✅ Saved'); await refresh(); })}</div>
+  <h2>📄 Reports</h2><div class="card"><div class="grid2"><button ${act(() => showReport('month'))}>இந்த மாசம்</button><button class="sec" ${act(() => showReport('year'))}>இந்த வருஷம் (FY)</button></div><div class="muted small" style="margin-top:6px">Report திறந்து 🖨️ அழுத்தினா PDF-ஆ save பண்ணலாம்.</div></div>
+  <h2>🏦 Bank statement upload</h2><div class="card"><div class="muted small">PDF / Excel / CSV statement-ஐ தேர்ந்தெடுங்க. File இந்த phone-லயே படிக்கப்படும் — server-க்கு போகாது. Import-க்கு முன்னாடி preview காட்டும்; ஏற்கனவே இருக்குற entries மறுபடி சேராது.</div>
+  <div class="grid2" style="margin-top:8px"><select id="stmtarea">${AREA.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select><select id="stmtcur"><option>INR</option><option>QAR</option></select></div>
+  <input type="file" id="stmtfile" accept=".pdf,.csv,.xlsx,.xls,application/pdf,text/csv" style="margin-top:8px"><div id="stmtout"></div></div>
   <h2>Data</h2><div class="card"><button style="width:100%" ${act(exportCsv)}>⬇️ Excel/CSV export (இந்த phone-ல மட்டும்)</button>
-  <details><summary>⬆️ CSV import (bank statement / Excel)</summary><div class="muted small">Columns: date,area,kind,amount,currency,category,note (amount மைனஸ்னா செலவு)</div>${form([{ k: 'csv', label: 'CSV paste பண்ணுங்க', type: 'textarea', full: true }], async (x) => { const rows = parseCsv(x.csv); const n = await St.importCsvRows(rows); toast(`✅ ${n} imported, ${rows.length - n} skipped`); await refresh(); }, 'Import')}</details></div>
+  <div class="grid2" style="margin-top:8px"><button class="sec" ${act(downloadBackup)}>🔐 Encrypted backup</button><button class="sec" ${act(() => $('#restorefile').click())}>♻️ Backup restore</button></div><input type="file" id="restorefile" accept=".json,application/json" style="display:none">
+  <div class="muted small">Backup file encrypted-ஆ இருக்கும் — உங்க Face ID / password இல்லாம யாராலும் திறக்க முடியாது.</div>
+  <details><summary>⬆️ CSV paste (manual)</summary><div class="muted small">Columns: date,area,kind,amount,currency,category,note (amount மைனஸ்னா செலவு)</div>${form([{ k: 'csv', label: 'CSV paste பண்ணுங்க', type: 'textarea', full: true }], async (x) => { const rows = parseCsv(x.csv); const n = await St.importCsvRows(rows); toast(`✅ ${n} imported, ${rows.length - n} skipped`); await refresh(); }, 'Import')}</details></div>
   <h2>🔐 Security</h2><div class="card"><div class="small">✅ Zero-knowledge: data இந்த device-லயே encrypt ஆகுது. Server-ல ciphertext மட்டும்.</div>
   <h3>Face ID / Fingerprint devices</h3>${(await api('/auth/passkeys')).map((k) => `<div class="row"><span class="grow">👤 ${esc(k.label)} <span class="muted small">${k.created.slice(0, 10)}</span></span><button class="x" ${act(async () => { if (!confirm('இந்த device key-ஐ நீக்கவா?')) return; await api('/auth/passkeys?id=' + encodeURIComponent(k.cred_id), { method: 'DELETE' }); render(); })}>✕</button></div>`).join('') || '<div class="muted small">இல்லை</div>'}
   ${form([{ k: 'label', label: 'இந்த device பெயர்', val: /iPhone/.test(navigator.userAgent) ? 'iPhone Face ID' : 'Laptop', full: true }], async (x) => { await St.addPasskeyHere(x.label); toast('✅ இந்த device-க்கு Face/Fingerprint key சேர்ந்தது'); render(); }, '👤 இந்த device-ல Face ID / Fingerprint சேர்')}
@@ -293,6 +301,96 @@ function exportCsv() {
   const blob = new Blob(['﻿' + [line(cols), ...rows.map((r) => line(cols.map((c) => r[c])))].join('\n')], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `logu-cfo-${today()}.csv`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
+// ---------- bank statement upload (parsed on device) ----------
+let pendingStmt = null;
+function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(sc); }); }
+async function readStatement(file) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+    const pdfjs = await import('/vendor/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
+    let doc;
+    try { doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise; }
+    catch (e) { if (/password/i.test(e.name + e.message)) { const pw = prompt('இந்த PDF-க்கு password இருக்கு (bank statement password):'); if (!pw) throw new Error('Password இல்லாம திறக்க முடியாது'); doc = await pdfjs.getDocument({ data: await file.arrayBuffer(), password: pw }).promise; } else throw e; }
+    const lines = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const tc = await (await doc.getPage(i)).getTextContent(); const byY = new Map();
+      for (const it of tc.items) { const y = Math.round(it.transform[5] / 3); if (!byY.has(y)) byY.set(y, []); byY.get(y).push({ x: it.transform[4], s: it.str }); }
+      [...byY.entries()].sort((a, b) => b[0] - a[0]).forEach(([, its]) => lines.push(its.sort((a, b) => a.x - b.x).map((t) => t.s).join(' ')));
+    }
+    return parsePdfLines(lines);
+  }
+  if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
+    await loadScript('/vendor/xlsx.full.min.js');
+    const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
+    let best = [];
+    for (const sn of wb.SheetNames) { const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' }); const p = parseStatementRows(rows); if (p.length > best.length) best = p; }
+    return best;
+  }
+  const text = await file.text();
+  const rows = text.split(/\r?\n/).map((l) => { const r = []; let f = ''; let q = false; for (const c of l) { if (q) { if (c === '"') q = false; else f += c; } else if (c === '"') q = true; else if (c === ',') { r.push(f); f = ''; } else f += c; } r.push(f); return r; });
+  return parseStatementRows(rows);
+}
+document.addEventListener('change', async (e) => {
+  if (e.target.id === 'stmtfile' && e.target.files[0]) {
+    const out = $('#stmtout'); out.innerHTML = '<div class="muted">படிக்குது…</div>';
+    try {
+      const parsed = await readStatement(e.target.files[0]);
+      if (!parsed.length) { out.innerHTML = '<div class="alert yellow">இந்த file-ல transactions கண்டுபிடிக்க முடியல. Excel/CSV format-ல download பண்ணி try பண்ணுங்க, இல்லன்னா file format-ஐ Claude-கிட்ட காட்டுங்க.</div>'; return; }
+      const area = $('#stmtarea').value; const currency = $('#stmtcur').value;
+      pendingStmt = toTxns(parsed, { area, currency });
+      const tin = pendingStmt.filter((t) => t.kind === 'in').reduce((s, t) => s + t.amount, 0); const tout = pendingStmt.filter((t) => t.kind === 'out').reduce((s, t) => s + t.amount, 0);
+      out.innerHTML = `<div class="small" style="margin:8px 0">${pendingStmt.length} transactions • வரவு ${fmt(tin)} • செலவு ${fmt(tout)} (${currency})</div>
+        <div style="max-height:260px;overflow:auto"><table><tr><th>Date</th><th>விவரம்</th><th>தொகை</th></tr>${pendingStmt.slice(0, 50).map((t) => `<tr><td>${t.date}</td><td>${esc(t.note.slice(0, 40))}</td><td class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${fmt(t.amount)}</td></tr>`).join('')}</table></div>
+        <button style="width:100%;margin-top:8px" ${act(async () => { const r = await St.importTxns(pendingStmt); pendingStmt = null; toast(`✅ ${r.added} சேர்ந்தது, ${r.dup} ஏற்கனவே இருந்தது`); await refresh(); })}>✅ ${pendingStmt.length} entries import பண்ணு</button>`;
+    } catch (err) { out.innerHTML = `<div class="alert red">❌ ${esc(err.message)}</div>`; }
+    e.target.value = '';
+  }
+  if (e.target.id === 'restorefile' && e.target.files[0]) {
+    try {
+      if (!confirm('Backup restore பண்ணா இப்போ இருக்குற data backup-ல இருக்குறதால மாறும். தொடரவா?')) return;
+      const n = await St.restoreBackup(await e.target.files[0].text()); toast(`✅ ${n} parts restore ஆச்சு`); await refresh();
+    } catch (err) { toast('❌ ' + err.message); }
+    e.target.value = '';
+  }
+});
+async function downloadBackup() {
+  const blob = new Blob([await St.backupJson()], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `logu-cfo-backup-${today()}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast('🔐 Encrypted backup download ஆச்சு');
+}
+
+// ---------- monthly / yearly report (print → PDF) ----------
+function showReport(kind) {
+  const d = St.S.data; const t = today();
+  const fyStart = (+t.slice(5, 7) >= 4 ? t.slice(0, 4) : String(+t.slice(0, 4) - 1)) + '-04-01';
+  const inP = (date) => (kind === 'month' ? date.slice(0, 7) === t.slice(0, 7) : date >= fyStart && date <= t);
+  const title = kind === 'month' ? `மாத report — ${t.slice(0, 7)}` : `வருட report — FY ${fyStart.slice(0, 4)}-${String(+fyStart.slice(2, 4) + 1)}`;
+  const tx = d.txns.filter((x) => inP(x.date));
+  const area = { personal: { in: 0, out: 0 }, business: { in: 0, out: 0 }, trading: { in: 0, out: 0 } };
+  for (const x of tx) area[x.area][x.kind === 'in' ? 'in' : 'out'] += x.amount_inr;
+  const tot = Object.values(area).reduce((s, a) => ({ in: s.in + a.in, out: s.out + a.out }), { in: 0, out: 0 });
+  const cats = {}; for (const x of tx.filter((y) => y.kind === 'out')) cats[x.category || 'other'] = (cats[x.category || 'other'] || 0) + x.amount_inr;
+  const top = tx.filter((x) => x.kind === 'out').sort((a, b) => b.amount_inr - a.amount_inr).slice(0, 10);
+  const tr = d.trades.filter((x) => inP(x.date)); const trNet = tr.reduce((s, x) => s + x.pnl - (x.charges || 0), 0);
+  const rem = d.remittances.filter((x) => inP(x.date));
+  const s = O.debt[O.strategy];
+  const r = (n) => '₹' + fmtI(n);
+  const html = `<div class="rep"><h1>Logu AI CFO</h1><h2>${title}</h2><p class="muted small">Generated ${new Date().toLocaleString()}</p>
+  <h3>சுருக்கம்</h3><table><tr><th></th><th>வந்தது</th><th>போனது</th><th>மிச்சம்</th></tr>${Object.entries(area).map(([k, a]) => `<tr><td>${k}</td><td>${r(a.in)}</td><td>${r(a.out)}</td><td>${r(a.in - a.out)}</td></tr>`).join('')}<tr><th>மொத்தம்</th><th>${r(tot.in)}</th><th>${r(tot.out)}</th><th>${r(tot.in - tot.out)}</th></tr></table>
+  <h3>செலவு — category வாரியா</h3><table>${Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([c, v]) => `<tr><td>${esc(c)}</td><td>${r(v)}</td><td>${tot.out ? Math.round(v / tot.out * 100) : 0}%</td></tr>`).join('') || '<tr><td>—</td></tr>'}</table>
+  <h3>பெரிய செலவுகள் (Top 10)</h3><table>${top.map((x) => `<tr><td>${x.date}</td><td>${esc((x.note || x.category || '').slice(0, 50))}</td><td>${r(x.amount_inr)}</td></tr>`).join('') || '<tr><td>—</td></tr>'}</table>
+  <h3>Net worth</h3><p>${r(O.networth.total)} (QAR ${fmtI(O.networth.total_qar)}) — Personal ${r(O.networth.byArea.personal)} • Business ${r(O.networth.byArea.business)} • Trading ${r(O.networth.byArea.trading)}</p>
+  <h3>கடன்</h3>${d.debts.length ? `<table>${d.debts.map((x) => `<tr><td>${esc(x.name)}</td><td>${r(x.balance)}</td><td>${x.rate}%</td><td>EMI ${r(x.emi)}</td></tr>`).join('')}</table><p>Debt-free date: <b>${s.debt_free_date || '—'}</b> (${O.strategy})</p>` : '<p>கடன் இல்லை</p>'}
+  <h3>Goals</h3>${O.goals.length ? `<table>${O.goals.map((g) => `<tr><td>${esc(g.name)}</td><td>${g.progress_pct}%</td><td>மாசம் ${r(g.monthly_needed)}</td><td>${g.date}</td></tr>`).join('')}</table>` : '<p>—</p>'}
+  <h3>Trading</h3><p>${tr.length} trades • Net P&L ${r(trNet)}</p>
+  <h3>Remittance</h3><p>${rem.length} transfers • QAR ${fmtI(rem.reduce((a, x) => a + x.qar, 0))} → ${r(rem.reduce((a, x) => a + x.inr, 0))}</p>
+  <h3>Tax (${O.tax.fy})</h3><p>India நாள்: ${O.tax.india_days} • GST இந்த மாசம் ~${r(O.tax.gst_month.payable)} • ${esc(O.tax.note)}</p></div>`;
+  let ov = $('#report'); if (!ov) { ov = document.createElement('div'); ov.id = 'report'; document.body.appendChild(ov); }
+  ov.innerHTML = `<div class="repbar"><button ${act(() => window.print())}>🖨️ Print / PDF</button><button class="sec" ${act(() => { ov.remove(); document.body.classList.remove('reporting'); })}>மூடு</button></div>${html}`;
+  document.body.classList.add('reporting');
+}
+
 async function boot() {
   try { await showLogin(); } catch (e) { if (e.message !== 'login') $('#app').innerHTML = `<div class="center">❌ ${esc(e.message)}<br><button ${act(boot)}>மீண்டும்</button></div>`; }
 }

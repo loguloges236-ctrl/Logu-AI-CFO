@@ -155,6 +155,13 @@ async function api(req, env, url) {
       return bad(body.method === 'password' ? 'Password தப்பு' : 'Face ID key match ஆகல', 401);
     }
     await env.DB.prepare('DELETE FROM login_fail WHERE ts<?').bind(since).run();
+    // alert only when an unknown device logs in (owner's own daily unlocks stay silent)
+    const ua = (req.headers.get('User-Agent') || '').slice(0, 200); const dev = await sha('dev:' + ua);
+    const known = (await getSetting(env, 'known_devices')) || [];
+    if (!known.includes(dev)) {
+      await setSetting(env, 'known_devices', [...known, dev].slice(-30));
+      if (known.length) { try { await pushAll(env, { title: '🔐 Logu CFO — புது device login', body: `${/iPhone/.test(ua) ? 'iPhone' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : 'Device'} • ${body.method === 'password' ? 'password' : 'Face ID'} • நீங்க இல்லன்னா உடனே "எல்லா device logout" பண்ணுங்க`, url: '/#more' }); } catch (e) { console.log('login alert', e.message); } }
+    }
     const ik = await env.DB.prepare('SELECT pub_jwk, wrapped_priv FROM inbox_key WHERE id=1').first();
     return json({ wrapped: row.wrapped, inbox_wrapped_priv: ik.wrapped_priv }, 200, { 'Set-Cookie': await newSession(env, req) });
   }
