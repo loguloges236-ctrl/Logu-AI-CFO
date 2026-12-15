@@ -68,6 +68,38 @@ export function parseChatEntry(msg) {
   return { amount, currency, kind, area, note, category: guessCategory(msg.toLowerCase()) };
 }
 
+
+// ---------- debt by chat: "Kumaresan kadan 2 lakh 2 rupees vatti 5000 maasam 10th" ----------
+const DEBT_WORDS = /(கடன்|kadan|kadhan|loan|debt|கைமாத்து|kaimathu)/i;
+const ASK_WORDS = /(எப்போ|eppo|when|முடியும்|mudiyum|free|plan|\?|எவ்வளவு|evlo|evvalavu)/i;
+function amtOf(str) {
+  const m = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|l|lakh|lakhs|laksham|லட்சம்|ஆயிரம்|aayiram|ayiram)?\b/i.exec(str || ''); if (!m) return null;
+  let a = num(m[1]); const u = (m[2] || '').toLowerCase();
+  if (['k', 'ஆயிரம்', 'aayiram', 'ayiram'].includes(u)) a *= 1000; if (['l', 'lakh', 'lakhs', 'laksham', 'லட்சம்'].includes(u)) a *= 100000;
+  return { a, m };
+}
+export function parseDebtEntry(msg) {
+  let s = ' ' + String(msg).replace(/\s+/g, ' ').trim() + ' ';
+  if (!DEBT_WORDS.test(s) || ASK_WORDS.test(s)) return null;
+  const take = (re) => { const m = re.exec(s); if (m) s = s.replace(m[0], ' '); return m; };
+  // interest: "2 rupees vatti" / "2% vatti" = per month (Indian private loans); "24% year" / "10% interest" = per year
+  let rate = 0;
+  const vr = take(/([0-9]+(?:\.[0-9]+)?)\s*(?:rs|rupees?|ரூபாய்|ரூ|%|percent)?\s*(வட்டி|vatti|vaddi|interest)(\s*(per\s*)?(year|yr|வருஷம்|varusham|annual|p\.?a\.?))?/i);
+  if (vr) { const v = parseFloat(vr[1]); rate = vr[3] ? v : /interest/i.test(vr[2]) && v > 5 ? v : v * 12; }
+  const ym = !vr && take(/([0-9]+(?:\.[0-9]+)?)\s*%\s*(year|yr|வருஷம்|varusham|p\.?a\.?)?/i); if (ym) { const v = parseFloat(ym[1]); rate = ym[2] || v > 5 ? v : v * 12; }
+  const em = take(/(?:emi|maasam|மாசம்|monthly|month|மாதம்)\s*(?:rs\.?|₹)?\s*([0-9][0-9,]*(?:\.[0-9]+)?\s*(?:k|ஆயிரம்)?)/i) || take(/([0-9][0-9,]*(?:\.[0-9]+)?\s*(?:k|ஆயிரம்)?)\s*(?:emi|per\s*month|மாசம்|maasam|மாதம்)/i);
+  const emi = em ? (amtOf(em[1] || em[2])?.a || 0) : 0;
+  const dd = take(/\b([0-9]{1,2})\s*(?:ம்\s*தேதி|th|st|nd|rd|date|thethi|தேதி)/i);
+  const l4 = take(/(?:xx|a\/c|account|ac|loan)\s*(?:no\.?)?\s*[x*]*([0-9]{4})\b/i);
+  const am = amtOf(s); if (!am || am.a <= 0) return null;
+  s = s.replace(am.m[0], ' ');
+  const currency = /(qar|qr|ரியால்|riyal)/i.test(msg) ? 'QAR' : 'INR';
+  const area = BIZ_WORDS.test(msg) ? 'business' : 'personal';
+  const name = s.replace(DEBT_WORDS, ' ').replace(/\b(kitta|kita|கிட்ட|kitte|from|to|ku|kku|irukku|iruku|இருக்கு|vanginen|vaanginen|வாங்கினேன்|vangunathu|kudukkanum|கொடுக்கணும்|kodukanum|tharanum|தரணும்|rs\.?|inr|qar|qr|₹|baaki|பாக்கி|meethi|மீதி|naan|நான்|en|my|i|have|has|took|owe|bank|business|personal|rupees?|ரூபாய்)\b/gi, ' ')
+    .replace(/[^A-Za-z஀-௿ .&]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  return { name: name || 'கடன்', balance: am.a, currency, rate: Math.round(rate * 100) / 100, emi, due_day: dd ? Math.min(31, +dd[1]) : 5, area, last4: l4 ? l4[1] : '' };
+}
+
 // Returns {intent, ...}
 export function chatIntent(msg) {
   const s = msg.toLowerCase().trim();
@@ -75,7 +107,8 @@ export function chatIntent(msg) {
   const buy = /(வாங்கலாமா|can i (buy|spend|afford)|afford|செலவு பண்ணலாமா|purchase பண்ணலாமா)/.test(s);
   const amt = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|l|lakh|லட்சம்|ஆயிரம்)?/i.exec(s);
   if (buy && amt) { let a = num(amt[1]); const u = (amt[2] || '').toLowerCase(); if (u === 'k' || u === 'ஆயிரம்') a *= 1000; if (u === 'l' || u === 'lakh' || u === 'லட்சம்') a *= 100000; return { intent: 'afford', amount: a }; }
-  if (/(கடன்|debt|loan|emi)/.test(s) && /(எப்போ|when|முடியும்|free|plan)/.test(s)) return { intent: 'debt' };
+  if (/(கடன்|debt|loan|emi|kadan)/.test(s) && /(எப்போ|when|முடியும்|free|plan|eppo|mudiyum)/.test(s)) return { intent: 'debt' };
+  if (parseDebtEntry(msg)) return { intent: 'debt_add' };
   if (/(மிச்சம்|balance|saving|சேமிப்பு|இந்த மாசம்|this month)/.test(s) && !amt) return { intent: 'month' };
   if (/(stock|சரக்கு|reorder)/.test(s) && !amt) return { intent: 'stock' };
   if (/(alert|இன்னைக்கு|today|என்ன பண்ணணும்)/.test(s) && !amt) return { intent: 'alerts' };

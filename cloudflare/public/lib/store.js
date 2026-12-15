@@ -5,7 +5,7 @@ import { parseBankSms } from './text.js';
 
 export const TABLES = {
   txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text', account: 'int' } },
-  assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', note: 'text' } },
+  assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', payee: 'text', note: 'text' } },
   debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', due_day: 'int', area: ['personal', 'business', 'trading'], last4: 'text', note: 'text' } },
   goals: { fields: { name: 'text!', target: 'num', target_date: 'date', saved: 'num', priority: 'int', inflation: 'num' } },
   items: { fields: { name: 'text!', unit: 'text', qty: 'num', cost: 'num', price: 'num', reorder_level: 'num', gst_rate: 'num' } },
@@ -147,7 +147,7 @@ function clean(t, body, partial = false) {
   }
   return out;
 }
-const fxNow = () => (S.fxRows.length ? S.fxRows[0].qar_inr : { ...C.DEFAULT_PREFS, ...S.data.prefs }.fx_fallback);
+export const fxNow = () => (S.fxRows.length ? S.fxRows[0].qar_inr : { ...C.DEFAULT_PREFS, ...S.data.prefs }.fx_fallback);
 const nextId = (t) => { const n = (S.data.meta.next[t] || (S.data[t].reduce((m, r) => Math.max(m, r.id), 0))) + 1; S.data.meta.next[t] = n; return n; };
 function pushRow(t, row, dirty, extra = {}) { row = { id: nextId(t), ...row, ...extra }; S.data[t].push(row); dirty.push(blobName(t, row), 'meta'); return row; }
 
@@ -199,6 +199,13 @@ export async function importCsvRows(rows) {
 export function matchDebt(sms, text) {
   const live = S.data.debts.filter((d) => d.balance > 0);
   if (sms.last4) { const d = live.find((x) => x.last4 && x.last4 === sms.last4); if (d) return d; }
+  // money sent to a person/lender: match the bank's payee name with the debt's name or "payee" (bank/UPI name)
+  const P = String(sms.party || '').toLowerCase();
+  if (P) {
+    const words = (x) => String(x || '').toLowerCase().split(/[^a-z0-9\u0B80-\u0BFF]+/).filter((w) => w.length >= 4);
+    const hits = live.filter((d) => [...words(d.payee), ...words(d.name)].some((w) => new RegExp('(^|[^a-z])' + w.replace(/[.*+?^${}()|[\]\\]/g, '') + '([^a-z]|$)').test(P)));
+    if (hits.length === 1) return hits[0];
+  }
   if (!/\b(emi|loan|instal+ment|repayment)\b/i.test(text || '')) return null;
   const amt = C.toInr(sms.amount, sms.currency, fxNow());
   const near = live.filter((d) => d.emi > 0 && Math.abs(d.emi - amt) <= Math.max(1, d.emi * 0.02));

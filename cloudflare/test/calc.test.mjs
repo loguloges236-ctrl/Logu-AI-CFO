@@ -189,3 +189,16 @@ test('UPI ref number next to "never share your OTP" footer is not an OTP', () =>
 test('payee from UPI ref, fallback note', () => {
   assert.equal(parseBankSms('INR 3000.00 was debited from your A/c no. XX4819 on 13-12-26 by UPI/DR/434912/RAMESH KUMAR. Never share your OTP').party, 'RAMESH KUMAR');
 });
+
+test('debt by chat', async () => {
+  const { parseDebtEntry, chatIntent } = await import('../public/lib/text.js');
+  const a = parseDebtEntry('Kumaresan kadan 2 lakh 2 rupees vatti 10th');
+  assert.equal(a.name, 'Kumaresan'); assert.equal(a.balance, 200000); assert.equal(a.rate, 24); assert.equal(a.due_day, 10);
+  const b = parseDebtEntry('HDFC personal loan 350000 14% year emi 12000 5th date');
+  assert.equal(b.balance, 350000); assert.equal(b.rate, 14); assert.equal(b.emi, 12000); assert.equal(b.due_day, 5); assert.ok(/HDFC/.test(b.name));
+  const c = parseDebtEntry('குமரேசன் கடன் 50000 1.5 வட்டி');
+  assert.equal(c.name, 'குமரேசன்'); assert.equal(c.balance, 50000); assert.equal(c.rate, 18);
+  assert.equal(chatIntent('kadan eppo mudiyum').intent, 'debt');
+  assert.equal(chatIntent('Kumaresan kadan 2 lakh 2 rupees vatti').intent, 'debt_add');
+  assert.equal(chatIntent('petrol 50 QAR').intent, 'entry');
+});

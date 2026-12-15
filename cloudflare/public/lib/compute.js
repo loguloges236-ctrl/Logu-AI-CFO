@@ -1,6 +1,6 @@
 // Runs on the device: everything is calculated after decryption, never on the server.
 import * as C from './calc.js';
-import { parseChatEntry, chatIntent } from './text.js';
+import { parseChatEntry, chatIntent, parseDebtEntry } from './text.js';
 
 export function computeAll(d, t, tIndia = t) {
   const prefs = { ...C.DEFAULT_PREFS, ...(d.prefs || {}) };
@@ -49,7 +49,7 @@ export function upcomingNotes(d, o, t, days = 35) {
 export function chatReply(msg, o) {
   const it = chatIntent(msg); const f = C.fmt;
   switch (it.intent) {
-    case 'help': return { reply: 'இப்படி கேளுங்க Boss:\n• "petrol 50 QAR" / "சம்பளம் 9000 QAR வந்தது" / "sales 25000" — entry\n• "இந்த மாசம் மிச்சம்?"\n• "₹2L stock வாங்கலாமா?"\n• "கடன் எப்போ முடியும்?"\n• "stock" • "alerts" • "rate" • "invest" • "tax" • "trading" • "net worth" • "goals"' };
+    case 'help': return { reply: 'இப்படி கேளுங்க Boss:\n• "petrol 50 QAR" / "சம்பளம் 9000 QAR வந்தது" / "sales 25000" — entry\n• "இந்த மாசம் மிச்சம்?"\n• "₹2L stock வாங்கலாமா?"\n• "Kumaresan kadan 2 lakh 2 rupees vatti 10th" — கடன் சேர்க்க\n• "கடன் எப்போ முடியும்?"\n• "stock" • "alerts" • "rate" • "invest" • "tax" • "trading" • "net worth" • "goals"' };
     case 'month': { const m = o.month; return { reply: `இந்த மாசம் (${m.month}):\nவந்தது ₹${f(m.total.in)} • போனது ₹${f(m.total.out)} • மிச்சம் ₹${f(m.total.net)}\nPersonal ₹${f(m.areas.personal.net)} | Business ₹${f(m.areas.business.net)} | Trading ₹${f(m.areas.trading.net)}` }; }
     case 'afford': return { reply: C.affordability(it.amount, o.plan).msg + (o.dues.receivable > 0 ? `\n(Client-கள்ட்ட இருந்து ₹${f(o.dues.receivable)} வரணும் — அது வந்த பிறகு வாங்கினா safe)` : '') };
     case 'debt': { const p = o.debt[o.strategy]; if (!p.debts.length) return { reply: 'கடன் எதுவும் பதிவு பண்ணல Boss.' }; return { reply: p.ok ? `${o.strategy === 'avalanche' ? 'Avalanche' : 'Snowball'} plan-ல ${p.debt_free_date}-க்குள்ள எல்லா கடனும் முடியும் (${p.months} மாசம்). மொத்த interest ₹${f(p.total_interest)}.\nவரிசை: ${p.debts.filter((x) => x.date).sort((a, b) => a.months - b.months).map((x) => `${x.name} → ${x.date}`).join(', ')}` : p.note }; }
@@ -61,6 +61,7 @@ export function chatReply(msg, o) {
     case 'trading': { const t = o.trading; return { reply: `Trading: இன்னைக்கு ₹${f(t.today)} • வாரம் ₹${f(t.week)} • மாசம் ₹${f(t.month)}\nWin rate ${t.win_rate}% • Avg RR ${t.avg_rr ?? '-'} • Drawdown ₹${f(t.drawdown_now)}\nRisk/trade: ₹${f(t.risk_per_trade)}${t.stop_today ? '\n🔴 இன்னைக்கு STOP' : ''}${t.setups[0] ? `\nBest setup: ${t.setups[0].setup} (₹${f(t.setups[0].pnl)})` : ''}` }; }
     case 'networth': return { reply: `Net worth ₹${f(o.networth.total)} (QAR ${f(o.networth.total_qar)})\nPersonal ₹${f(o.networth.byArea.personal)} | Business ₹${f(o.networth.byArea.business)} | Trading ₹${f(o.networth.byArea.trading)}` };
     case 'goals': return { reply: o.goals.length ? o.goals.map((g) => `${g.on_track ? '✅' : '⚠️'} ${g.name}: ${g.progress_pct}% — மாசம் ₹${f(g.monthly_needed)} (${g.date})`).join('\n') + `\nRetirement: ₹${f(o.retirement.corpus)} வேணும், மாசம் SIP ₹${f(o.retirement.monthly_sip)}` : 'Goal எதுவும் இல்லை — Plan tab-ல add பண்ணுங்க.' };
+    case 'debt_add': return { debt: parseDebtEntry(msg) };
     case 'entry': { const e = parseChatEntry(msg); if (e) return { entry: e }; break; }
     case 'balance': { const e = parseChatEntry(msg); if (e) return { balance: e }; break; }
   }
