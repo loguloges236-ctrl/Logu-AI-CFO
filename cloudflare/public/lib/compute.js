@@ -18,6 +18,7 @@ export function computeAll(d, t, tIndia = t) {
     today: t, fx, prefs,
     month: C.monthSummary(d.txns, C.monthKey(t)),
     networth: C.netWorth({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, fx }),
+    accounts: d.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind)).map((a) => ({ name: a.name, value: a.value, currency: a.currency, date: a.bal_date || '' })),
     split: C.currencySplit({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, txns: d.txns, fx }, t.slice(0, 7)),
     plan, debt: C.debtCompare(d.debts, prefs.extra_debt_payment, t), strategy: prefs.debt_strategy,
     stock, stock_value: C.stockValue(d.items),
@@ -62,9 +63,16 @@ export function chatReply(msg, o) {
     case 'trading': { const t = o.trading; return { reply: `Trading: இன்னைக்கு ₹${f(t.today)} • வாரம் ₹${f(t.week)} • மாசம் ₹${f(t.month)}\nWin rate ${t.win_rate}% • Avg RR ${t.avg_rr ?? '-'} • Drawdown ₹${f(t.drawdown_now)}\nRisk/trade: ₹${f(t.risk_per_trade)}${t.stop_today ? '\n🔴 இன்னைக்கு STOP' : ''}${t.setups[0] ? `\nBest setup: ${t.setups[0].setup} (₹${f(t.setups[0].pnl)})` : ''}` }; }
     case 'networth': return { reply: `Net worth ₹${f(o.networth.total)} (QAR ${f(o.networth.total_qar)})\nPersonal ₹${f(o.networth.byArea.personal)} | Business ₹${f(o.networth.byArea.business)} | Trading ₹${f(o.networth.byArea.trading)}` };
     case 'goals': return { reply: o.goals.length ? o.goals.map((g) => `${g.on_track ? '✅' : '⚠️'} ${g.name}: ${g.progress_pct}% — மாசம் ₹${f(g.monthly_needed)} (${g.date})`).join('\n') + `\nRetirement: ₹${f(o.retirement.corpus)} வேணும், மாசம் SIP ₹${f(o.retirement.monthly_sip)}` : 'Goal எதுவும் இல்லை — Plan tab-ல add பண்ணுங்க.' };
+    case 'accounts': {
+      const sym = (n, c) => (n < 0 ? '-' : '') + (c === 'QAR' ? 'QAR ' : '₹') + f(Math.abs(n));
+      if (!o.accounts.length) return { reply: 'Account எதுவும் இல்லை Boss. Statement upload பண்ணுங்க (More → ⚙️ Settings), இல்லன்னா "NRO 25000 irukku" மாதிரி சொல்லுங்க.' };
+      return { reply: o.accounts.map((a) => `🏦 ${a.name}: ${sym(a.value, a.currency)}${a.date ? ' (' + a.date + ')' : ''}`).join('\n') + `\n— India accounts மொத்தம் ${sym(o.split.inr.cash, 'INR')} • QAR ${f(o.split.qar.cash)}\nIndia net worth ${sym(o.split.inr.net, 'INR')}` };
+    }
+    case 'spend': { const m = o.month; return { reply: `இந்த மாசம் (${m.month}) செலவு ₹${f(m.total.out)}\nPersonal ₹${f(m.areas.personal.out)} | Business ₹${f(m.areas.business.out)} | Trading ₹${f(m.areas.trading.out)}\nQAR-ல செலவு QAR ${f(o.split.qar.out)}` }; }
+    case 'undo': return { undo: it.id || 'last' };
     case 'debt_add': return { debt: parseDebtEntry(msg) };
     case 'entry': { const e = parseChatEntry(msg); if (e) return { entry: e }; break; }
     case 'balance': { const e = parseChatEntry(msg); if (e) return { balance: e }; break; }
   }
-  return { reply: 'புரியல Boss 🙏 "help" type பண்ணுங்க.' };
+  return { reply: 'இதை புரிஞ்சுக்க முடியல Boss 🙏 இப்படி type பண்ணுங்க:\n• "petrol 50 QAR" — செலவு\n• "salary 9000 QAR vanthathu" — வரவு\n• "NRO 25000 irukku" / "current -1951 irukku" — account balance\n• "account evlo irukku" — எல்லா account\n• "intha maasam selavu evlo"\n• "net worth"\n• "kadan eppo mudiyum"\n• "Kumaresan kadan 2 lakh 2 rupees vatti"\n• "2 lakh stock vangalama"', unknown: true };
 }

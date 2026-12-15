@@ -103,22 +103,30 @@ export function parseDebtEntry(msg) {
 
 // Returns {intent, ...}
 export function chatIntent(msg) {
-  const s = msg.toLowerCase().trim();
-  if (/^(help|உதவி|\?|என்ன பண்ண முடியும்)/.test(s)) return { intent: 'help' };
-  const buy = /(வாங்கலாமா|can i (buy|spend|afford)|afford|செலவு பண்ணலாமா|purchase பண்ணலாமா)/.test(s);
+  const s = msg.toLowerCase().replace(/\s+/g, ' ').trim();
+  const has = (re) => re.test(s);
+  const Q = /(evlo|evvalo|evalo|evvalavu|எவ்வளவு|எவ்ளோ|ethana|எத்தனை|how much|how many|what|enna|என்ன|epdi|eppadi|எப்படி|sollu|சொல்லு|kaattu|kattu|காட்டு|show|list|paaru|பாரு|\?|iruka|irukka|இருக்கா)/;
+  if (/^(help|உதவி|\?|hi|hello|hai|vanakkam|வணக்கம்|enna panna mudiyum|என்ன பண்ண முடியும்)\b/.test(s) || s === '?') return { intent: 'help' };
+  if (has(/(delete|remove|undo|azhi|azhichidu|அழி|அழிச்சிடு|neekku|நீக்கு|thookku|தூக்கு|cancel|வேண்டாம்|vendam|wrong entry|thappu|தப்பு)/)) { const id = /#\s*(\d+)/.exec(s); return { intent: 'undo', id: id ? +id[1] : 0 }; }
+  const buy = has(/(வாங்கலாமா|vangalama|vaangalama|can i (buy|spend|afford)|afford|செலவு பண்ணலாமா|selavu pannalama|purchase pannalama|purchase பண்ணலாமா|edukkalama|எடுக்கலாமா)/);
   const amt = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k\b|l\b|lakhs?\b|லட்சம்|ஆயிரம்)?/i.exec(s);
-  if (buy && amt) { let a = num(amt[1]); const u = (amt[2] || '').toLowerCase(); if (u === 'k' || u === 'ஆயிரம்') a *= 1000; if (u === 'l' || u === 'lakh' || u === 'லட்சம்') a *= 100000; return { intent: 'afford', amount: a }; }
-  if (/(கடன்|debt|loan|emi|kadan)/.test(s) && /(எப்போ|when|முடியும்|free|plan|eppo|mudiyum)/.test(s)) return { intent: 'debt' };
-  if (parseDebtEntry(msg)) return { intent: 'debt_add' };
-  if (/(மிச்சம்|balance|saving|சேமிப்பு|இந்த மாசம்|this month)/.test(s) && !amt) return { intent: 'month' };
-  if (/(stock|சரக்கு|reorder)/.test(s) && !amt) return { intent: 'stock' };
-  if (/(alert|இன்னைக்கு|today|என்ன பண்ணணும்)/.test(s) && !amt) return { intent: 'alerts' };
-  if (/(rate|exchange|ரேட்|அனுப்பலாமா)/.test(s) && !amt) return { intent: 'fx' };
-  if (/(invest|முதலீடு|sip)/.test(s) && !amt) return { intent: 'invest' };
-  if (/(tax|வரி|gst|nri)/.test(s) && !amt) return { intent: 'tax' };
-  if (/(trading|p&l|pnl|trade)/.test(s) && !amt) return { intent: 'trading' };
-  if (/(net worth|சொத்து|மொத்தம்)/.test(s)) return { intent: 'networth' };
-  if (/(goal|retire|இலக்கு)/.test(s) && !amt) return { intent: 'goals' };
+  if (buy && amt) { let a = num(amt[1]); const u = (amt[2] || '').toLowerCase(); if (u === 'k' || u === 'ஆயிரம்') a *= 1000; if (['l', 'lakh', 'lakhs', 'லட்சம்'].includes(u)) a *= 100000; return { intent: 'afford', amount: a }; }
+  if (has(/(கடன்|debt|loan|emi|kadan|kadhan)/) && (has(/(எப்போ|when|முடியும்|free|plan|eppo|mudiyum|mudiyuma|adaikka|அடைக்க)/) || (!amt && has(Q)))) return { intent: 'debt' };
+  if (amt && parseDebtEntry(msg)) return { intent: 'debt_add' };
+  if (!amt) {
+    if (has(/(account|a\/c|bank|nro|nre|current|savings|balance|bal\b|irukku|iruku|இருக்கு|kaiyila|கையில|cash|panam|பணம்)/) && has(/(evlo|evvalo|evalo|எவ்வளவு|எவ்ளோ|how much|enna|என்ன|list|kaattu|kattu|காட்டு|show|\?|ellam|எல்லா|all|irukku|iruku|இருக்கு)/)) return { intent: 'accounts' };
+    if (has(/(selavu|செலவு|spent|spend|expense|pochu|போச்சு|ponathu|போனது)/)) return { intent: 'spend' };
+    if (has(/(varavu|வரவு|income|vanthathu|வந்தது|vandhathu|earned|credit)/)) return { intent: 'month' };
+    if (has(/(மிச்சம்|michcham|micham|saving|சேமிப்பு|இந்த மாசம்|intha maasam|indha maasam|this month|month)/)) return { intent: 'month' };
+    if (has(/(net ?worth|சொத்து|sothu|soththu|மொத்தம்|motham|total)/)) return { intent: 'networth' };
+    if (has(/(stock|சரக்கு|sarakku|reorder|item)/)) return { intent: 'stock' };
+    if (has(/(alert|இன்னைக்கு|innaikku|innikki|today|என்ன பண்ணணும்|enna pannanum)/)) return { intent: 'alerts' };
+    if (has(/(rate|exchange|ரேட்|anuppalama|அனுப்பலாமா|riyal|qar|remit|transfer pannalama)/)) return { intent: 'fx' };
+    if (has(/(invest|முதலீடு|mudhaleedu|sip|mutual)/)) return { intent: 'invest' };
+    if (has(/(tax|வரி|vari|gst|nri|itr)/)) return { intent: 'tax' };
+    if (has(/(trading|p&l|pnl|trade|profit|loss|nifty)/)) return { intent: 'trading' };
+    if (has(/(goal|retire|இலக்கு|ilakku)/)) return { intent: 'goals' };
+  }
   if (amt && BAL_WORDS.test(s) && !IN_WORDS.test(s)) return { intent: 'balance' };
   if (amt) return { intent: 'entry' };
   return { intent: 'unknown' };

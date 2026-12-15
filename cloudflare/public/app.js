@@ -94,7 +94,18 @@ function shell() {
   $('#chatf').addEventListener('submit', async (e) => {
     e.preventDefault(); const v = $('#chatin').value.trim(); if (!v) return; $('#chatin').value = ''; say(v, 'me');
     try {
+      if (PENDING_DEL) { // waiting for "yes" to delete
+        const id = PENDING_DEL; PENDING_DEL = 0;
+        if (/^(yes|y|ok|okay|aama|aamaa|ama|ஆமா|ஆம்|சரி|sari|seri|delete|pannu|பண்ணு|confirm)\b/i.test(v)) { await St.remove('txns', id); say(`🗑️ #${id} delete ஆச்சு ✅`, 'bot'); await refresh(); return; }
+        say('சரி, delete பண்ணல 👍', 'bot'); return;
+      }
       const r = chatReply(v, O);
+      if (r.undo) {
+        const all = St.S.data.txns; const t = r.undo === 'last' ? all.reduce((m, x) => (!m || x.id > m.id ? x : m), null) : all.find((x) => x.id === r.undo);
+        if (!t) { say(r.undo === 'last' ? 'Entry எதுவும் இல்லை Boss.' : `#${r.undo} entry இல்லை Boss.`, 'bot'); return; }
+        PENDING_DEL = t.id;
+        say(`இதை delete பண்ணவா?\n#${t.id} • ${t.date} • ${t.kind === 'in' ? 'வரவு +' : 'செலவு -'}${t.currency === 'QAR' ? 'QAR ' : '₹'}${fmt(t.amount)} • ${t.note || t.category || ''} (${t.source})\n👉 "ஆமா" / "yes" type பண்ணுங்க. வேற entry-ன்னா "#எண் delete" (எண் முகப்பு list-ல இருக்கு).`, 'bot'); return;
+      }
       if (r.balance) {
         let b = r.balance; const low = v.toLowerCase();
         const l4 = St.S.data.assets.find((a) => a.last4 && new RegExp('\\b' + a.last4 + '\\b').test(v));
@@ -448,7 +459,7 @@ function editTxn(id) {
 }
 
 // ---------- photo: bill / receipt / handwritten note → entries (OCR on this phone) ----------
-let tessWorker = null; let tessLang = ''; let PHOTO_LANG = 'eng';
+let tessWorker = null; let tessLang = ''; let PHOTO_LANG = 'eng'; let PENDING_DEL = 0;
 async function ocr(file, onp, lang = 'eng') {
   await loadScript('/vendor/tess/tesseract.min.js');
   if (tessWorker && tessLang !== lang) { await tessWorker.terminate(); tessWorker = null; }

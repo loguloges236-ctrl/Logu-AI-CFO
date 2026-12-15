@@ -225,3 +225,19 @@ test('minus balance by chat', async () => {
   assert.equal(parseChatEntry('NRO 25000 irukku').neg, false);
   assert.equal(parseChatEntry('petrol 50 QAR').neg, false);
 });
+
+test('chat understands more Tanglish', async () => {
+  const { chatIntent } = await import('../public/lib/text.js');
+  const c = (m) => chatIntent(m).intent;
+  assert.equal(c('Last ah potta entry ah delete pannu'), 'undo');
+  assert.equal(chatIntent('#12 delete').id, 12);
+  assert.equal(c('account la evlo irukku'), 'accounts');
+  assert.equal(c('NRO la evlo irukku'), 'accounts');
+  assert.equal(c('intha maasam selavu evlo'), 'spend');
+  assert.equal(c('net worth evlo'), 'networth');
+  assert.equal(c('kadan evlo'), 'debt');
+  assert.equal(c('petrol 50 QAR'), 'entry');
+  assert.equal(c('NRO 25000 irukku'), 'balance');
+  assert.equal(c('2 lakh stock vangalama'), 'afford');
+  assert.equal(c('Kumaresan kadan 2 lakh 2 rupees vatti'), 'debt_add');
+});
