@@ -1,6 +1,6 @@
 // Bank SMS parser + rule-based Tamil/English chat (no AI model needed)
 
-const AMT = '([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)';
+const AMT = '([0-9][0-9,]*(?:\\.[0-9]{1,2})?)';
 const CUR = '(rs\\.?|inr|₹|qar|qr)';
 
 function num(s) { return parseFloat(String(s).replace(/,/g, '')); }
@@ -22,8 +22,9 @@ export function parseBankSms(text) {
   if (io >= 0 && (ii < 0 || io < ii)) kind = 'out'; else if (ii >= 0) kind = 'in'; else return null;
   if (/(will be debited|is due|due on|requested|bill generated|minimum due)/.test(low)) return null; // reminders, not transactions
   let party = '';
-  const pm = /(?:\bat\b|\bto\b|vpa|\bfrom\b|info[:\-]?)\s+([A-Za-z0-9@&.\- ]{3,40})/i.exec(t);
-  if (pm) party = pm[1].replace(/\s+(on|ref|avl|avbl|bal|upi|txn|dated?|with|using|card|via)\b.*$/i, '').trim();
+  for (const re of [/\bvpa\s+([A-Za-z0-9@&.\-]{3,40})/i, /\b(?:to|at|towards)\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i, /\binfo[:\-]?\s*([A-Za-z0-9@&.\-\/ ]{3,40})/i, /\bfrom\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i]) {
+    const pm = re.exec(t); if (pm) { party = pm[1].replace(/\s+(on|ref|avl|avbl|bal|upi|txn|dated?|with|using|card|via|by)\b.*$/i, '').replace(/[.\s]+$/, '').trim(); if (party) break; }
+  }
   const lm = /(?:a\/c|acct|account|card|a\/c no\.?)[^0-9]{0,12}?(?:[x*]+\s*)?(\d{4})\b/i.exec(t) || /(?:ending|ending with|xx|\*\*)\s*(\d{4})\b/i.exec(t);
   const bm = /(?:avl|avbl|available|aval)\.?\s*(?:bal|balance|bal\.)[^0-9]{0,14}([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(t);
   return { amount, currency, kind, party, category: guessCategory(low + ' ' + party.toLowerCase()), last4: lm ? lm[1] : '', balance: bm ? num(bm[1]) : null };

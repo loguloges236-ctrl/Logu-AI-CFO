@@ -149,6 +149,7 @@ async function home() {
   <div class="grid3" style="margin-top:10px"><div class="stat"><div class="l">Personal</div><div class="v">${money(nw.byArea.personal)}</div></div><div class="stat"><div class="l">Business</div><div class="v">${money(nw.byArea.business)}</div></div><div class="stat"><div class="l">Trading</div><div class="v">${money(nw.byArea.trading)}</div></div></div></div>
   <h2>இந்த மாசம் (${m.month})</h2><div class="grid3">${card('personal', 'Personal')}${card('business', 'Business')}${card('trading', 'Trading')}</div>
   <div class="card" style="margin-top:8px"><div class="row"><span class="grow">வந்தது</span><b class="pos">${money(m.total.in)}</b></div><div class="row"><span class="grow">போனது</span><b class="neg">${money(m.total.out)}</b></div><div class="row"><span class="grow">மிச்சம்</span><b class="${cls(m.total.net)}">${money(m.total.net)}</b></div></div>
+  ${(St.S.data.meta.review || []).length ? `<h2>📥 படிக்க முடியாத SMS / mail (${St.S.data.meta.review.length})</h2><div class="card">${St.S.data.meta.review.slice(0, 10).map((r) => `<div class="row" style="align-items:flex-start"><div class="grow small">${esc(r.text.slice(0, 220))}<div class="muted small">${r.date}</div></div><button class="sec" ${act(() => reviewToEntry(r))}>➕</button><button class="x" ${act(async () => { await St.dismissReview(r.id); await refresh(); })}>✕</button></div>`).join('')}<div class="muted small">இதை Claude-கிட்ட காட்டுங்க (account number மறைச்சு) — format-க்கு ஏத்த மாதிரி fix பண்ணலாம்.</div></div>` : ''}
   <button style="width:100%;margin-bottom:10px" ${act(() => $('#photofile').click())}>📸 Bill / Receipt / கை எழுத்து குறிப்பு photo</button><input type="file" id="photofile" accept="image/*" style="display:none">
   <details class="card" open><summary>➕ வரவு / செலவு சேர்க்க</summary>${form([
     { k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA },
@@ -370,6 +371,11 @@ function sheet(title, inner) {
   return ov;
 }
 function closeSheet() { const ov = $('#sheet'); if (ov) ov.remove(); }
+
+function reviewToEntry(r) {
+  const m = /(?:rs\.?|inr|₹|qar|qr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(r.text);
+  sheet('➕ Entry', form([{ k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']], val: /credit/i.test(r.text) ? 'in' : 'out' }, { k: 'area', label: 'Area', type: 'select', opts: AREA }, { k: 'amount', label: 'தொகை', type: 'number', val: m ? m[1].replace(/,/g, '') : '', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: /qar|qr\b/i.test(r.text) ? 'QAR' : 'INR' }, { k: 'category', label: 'Category' }, { k: 'date', label: 'Date', type: 'date', val: r.date }, { k: 'note', label: 'Note', val: r.text.slice(0, 60), full: true }], async (d) => { await St.add('txns', d, { source: 'sms' }); await St.dismissReview(r.id); closeSheet(); toast('✅ Saved'); await refresh(); }, '✅ Save'));
+}
 
 // edit an entry — changing the Area teaches the app this shop/person
 function editTxn(id) {

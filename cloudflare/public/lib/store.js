@@ -226,6 +226,10 @@ export async function processInbox() {
           const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: 'sms' }); dirty.push(...r.dirty); n++;
           if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
           if (acc && s.balance !== null && s.balance >= 0) { acc.value = s.balance; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
+        } else {
+          // never drop a message silently: keep it (encrypted) for the owner to review
+          S.data.meta.review = [{ id: Date.now() + Math.random(), date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
+          dirty.push('meta'); n++;
         }
       } else if (it.kind === 'dhan') {
         for (const p of v.positions) {
@@ -276,3 +280,5 @@ export async function restoreBackup(text) {
   await loadAll();
   return b.vault.length;
 }
+
+export async function dismissReview(id) { S.data.meta.review = (S.data.meta.review || []).filter((r) => r.id !== id); await save(['meta']); }

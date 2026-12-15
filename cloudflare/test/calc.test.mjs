@@ -162,3 +162,12 @@ test('bank email with OTP footer is still a transaction', () => {
   assert.equal(parseBankSms('123456 is your OTP for txn of Rs 500 at Amazon'), null);
   assert.equal(parseBankSms('Your OTP is 123456 for Rs 500'), null);
 });
+
+test('amounts without commas (INR 3000.00) and party', () => {
+  let s = parseBankSms('INR 3000.00 was debited from your A/c no. XX4819 on 14-12-2026 by UPI ref 1234567890.');
+  assert.equal(s.amount, 3000); assert.equal(s.last4, '4819'); assert.ok(!/your/i.test(s.party));
+  s = parseBankSms('Rs 12500 debited from A/c XX1111 to VPA amazon@apl on 01-12-26');
+  assert.equal(s.amount, 12500); assert.equal(s.party, 'amazon@apl');
+  s = parseBankSms('QAR 1250.75 spent at CARREFOUR CITY CENTER on card ending 9999');
+  assert.equal(s.amount, 1250.75); assert.equal(s.party, 'CARREFOUR CITY CENTER');
+});
