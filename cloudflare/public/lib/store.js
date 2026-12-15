@@ -242,11 +242,15 @@ export async function processInbox() {
         if (known(key) || known(tkey)) { done.push(it.id); continue; }
         const s = parseBankSms(v.text);
         if (s) {
-          const acc = s.last4 ? S.data.assets.find((a) => a.last4 && a.last4 === s.last4) : null;
+          let acc = s.last4 ? S.data.assets.find((a) => a.last4 && a.last4 === s.last4) : null;
+          if (s.last4 && !acc) { // first mail from a new account: create it automatically (Plan → சொத்து-ல பெயர் மாத்திக்கலாம்)
+            acc = pushRow('assets', { name: `Bank ••${s.last4}`, area: 'personal', kind: 'savings', value: s.balance ?? 0, currency: s.currency, last4: s.last4, note: 'auto from bank mail' }, dirty, { bal_date: s.balance !== null ? v.date || '' : '' });
+            dirty.push('assets');
+          }
           const debt = s.kind === 'out' ? matchDebt(s, v.text) : null;
-          const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ext: key, ext2: tkey } }); dirty.push(...r.dirty); n++;
+          const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ext: key, ext2: tkey, last4: s.last4 || '' } }); dirty.push(...r.dirty); n++;
           if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
-          if (acc && s.balance !== null && s.balance >= 0) { acc.value = s.balance; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
+          if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) { acc.value = s.balance; acc.bal_date = v.date || acc.bal_date; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
         } else {
           // never drop a message silently: keep it (encrypted) for the owner to review
           S.data.meta.review = [{ id: Date.now() + Math.random(), key, key2: tkey, date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
