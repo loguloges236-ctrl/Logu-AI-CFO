@@ -121,7 +121,7 @@ async function api(req, env, url) {
     const text = String(typeof body.text === 'string' ? body.text : body.text ? JSON.stringify(body.text) : '').slice(0, 1000);
     if (!text.trim()) { await logHit('காலி text', 0); return json({ ok: true, skipped: true }); }
     if (/\b(otp|one[- ]time password|verification code)\b[^0-9]{0,30}\d{4,8}\b|\b\d{4,8}\b[^0-9]{0,30}\b(otp|one[- ]time password)\b/i.test(text)) { await logHit('OTP skip', text.length); return json({ ok: true, skipped: 'otp' }); } // a real OTP code, not a footer like "never share your OTP"
-    const h = await sha('sms2:' + text); // v2: earlier mis-parsed messages can be re-sent once
+    const h = await sha('sms3:' + text); // v2: earlier mis-parsed messages can be re-sent once
     if (await env.DB.prepare('SELECT 1 FROM seen_hashes WHERE hash=?').bind(h).first()) { await logHit('duplicate', text.length); return json({ ok: true, duplicate: true }); }
     await env.DB.prepare('INSERT INTO seen_hashes(hash,ts) VALUES(?,?)').bind(h, nowIso()).run();
     await toInbox(env, 'sms', { text, date: today(), area: ['personal', 'business', 'trading'].includes(body.area) ? body.area : 'personal' }, h);

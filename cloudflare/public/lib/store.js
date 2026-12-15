@@ -245,7 +245,7 @@ export async function processInbox() {
         }
       }
       done.push(it.id);
-    } catch (e) { console.log('inbox item', it.id, e); }
+    } catch (e) { console.log('inbox item', it.id, e); S.data.meta.review = [{ id: Date.now() + Math.random(), date: todayQ(), text: '⚠️ படிக்க முடியல (' + (e.message || e) + ')' }, ...(S.data.meta.review || [])].slice(0, 50); dirty.push('meta'); done.push(it.id); }
   }
   if (dirty.length) await save(dirty);
   if (done.length) await api('/inbox/done', { method: 'POST', body: { ids: done } });

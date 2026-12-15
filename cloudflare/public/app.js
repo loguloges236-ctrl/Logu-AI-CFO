@@ -76,7 +76,8 @@ async function enter() {
 }
 // auto-lock after 5 minutes in background
 let hiddenAt = 0;
-document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 5 * 60000 && St.S.mk) { St.lock(); showLogin('🔒 Auto-lock'); } });
+// after 5 min in background: lock AND reload, so the newest app version is always used
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 5 * 60000) { St.lock(); location.reload(); } });
 
 // ---------- shell ----------
 const TABS = [['home', '🏠', 'முகப்பு'], ['plan', '🧭', 'Plan'], ['business', '🏪', 'Business'], ['trading', '📈', 'Trading'], ['more', '☰', 'More']];
