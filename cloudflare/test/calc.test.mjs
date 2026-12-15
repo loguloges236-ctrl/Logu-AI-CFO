@@ -165,7 +165,7 @@ test('bank email with OTP footer is still a transaction', () => {
 
 test('amounts without commas (INR 3000.00) and party', () => {
   let s = parseBankSms('INR 3000.00 was debited from your A/c no. XX4819 on 14-12-2026 by UPI ref 1234567890.');
-  assert.equal(s.amount, 3000); assert.equal(s.last4, '4819'); assert.ok(!/your/i.test(s.party));
+  assert.equal(s.amount, 3000); assert.equal(s.last4, '4819'); assert.ok(!/^your/i.test(s.party));
   s = parseBankSms('Rs 12500 debited from A/c XX1111 to VPA amazon@apl on 01-12-26');
   assert.equal(s.amount, 12500); assert.equal(s.party, 'amazon@apl');
   s = parseBankSms('QAR 1250.75 spent at CARREFOUR CITY CENTER on card ending 9999');
@@ -177,4 +177,15 @@ test('promotional mails are not transactions', () => {
   assert.equal(parseBankSms('Get cashback up to Rs.500 on your credit card. T&C apply'), null);
   assert.ok(parseBankSms('INR 3000.00 was debited from your A/c no. XX4819.'));
   assert.ok(parseBankSms('Purchase of QAR 45.50 at WOQOD with card ending 1234'));
+});
+
+test('UPI ref number next to "never share your OTP" footer is not an OTP', () => {
+  const mail = 'INR 3000.00 was debited from your A/c no. XX4819. Dear Customer, INR 3000.00 was debited from your A/c no. XX4819 on 13-12-26 by UPI/DR/434912/RAMESH. Never share your OTP, PIN or CVV.';
+  const s = parseBankSms(mail); assert.ok(s); assert.equal(s.amount, 3000); assert.equal(s.kind, 'out');
+  assert.equal(parseBankSms('OTP 123456 for purchase of Rs 500 at Amazon. Do not share.'), null);
+  assert.equal(parseBankSms('483920 is your OTP for txn of INR 999 on card XX1111'), null);
+});
+
+test('payee from UPI ref, fallback note', () => {
+  assert.equal(parseBankSms('INR 3000.00 was debited from your A/c no. XX4819 on 13-12-26 by UPI/DR/434912/RAMESH KUMAR. Never share your OTP').party, 'RAMESH KUMAR');
 });

@@ -219,16 +219,21 @@ export async function processInbox() {
     try {
       const v = await Z.eciesOpen(S.inboxPriv, it.blob);
       if (it.kind === 'sms') {
+        // device-side dedupe: the same mail / SMS never becomes two entries, even if it is sent again
+        const tkey = 'tx:' + (await Z.sha256b64(String(v.text).replace(/\s+/g, ' ').trim())).slice(0, 22);
+        const key = v.id ? 'gm:' + v.id : tkey;
+        const known = (k) => S.data.txns.some((t) => t.ext === k || t.ext2 === k) || (S.data.meta.review || []).some((r) => r.key === k || r.key2 === k);
+        if (known(key) || known(tkey)) { done.push(it.id); continue; }
         const s = parseBankSms(v.text);
         if (s) {
           const acc = s.last4 ? S.data.assets.find((a) => a.last4 && a.last4 === s.last4) : null;
           const debt = s.kind === 'out' ? matchDebt(s, v.text) : null;
-          const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: 'sms' }); dirty.push(...r.dirty); n++;
+          const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ext: key, ext2: tkey } }); dirty.push(...r.dirty); n++;
           if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
           if (acc && s.balance !== null && s.balance >= 0) { acc.value = s.balance; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
         } else {
           // never drop a message silently: keep it (encrypted) for the owner to review
-          S.data.meta.review = [{ id: Date.now() + Math.random(), date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
+          S.data.meta.review = [{ id: Date.now() + Math.random(), key, key2: tkey, date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
           dirty.push('meta'); n++;
         }
       } else if (it.kind === 'dhan') {

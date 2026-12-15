@@ -120,11 +120,12 @@ async function api(req, env, url) {
     if (!(await keyOk(env, req.headers.get('X-Logu-Key') || body.key))) { await logHit('key தப்பு', 0); return bad('key தப்பு', 401); }
     const text = String(typeof body.text === 'string' ? body.text : body.text ? JSON.stringify(body.text) : '').slice(0, 1000);
     if (!text.trim()) { await logHit('காலி text', 0); return json({ ok: true, skipped: true }); }
-    if (/\b(otp|one[- ]time password|verification code)\b[^0-9]{0,30}\d{4,8}\b|\b\d{4,8}\b[^0-9]{0,30}\b(otp|one[- ]time password)\b/i.test(text)) { await logHit('OTP skip', text.length); return json({ ok: true, skipped: 'otp' }); } // a real OTP code, not a footer like "never share your OTP"
-    const h = await sha('sms3:' + text); // v2: earlier mis-parsed messages can be re-sent once
+    if (/\b(otp|one[- ]time password|verification code)\b\s*(is|:|-|=)?\s*\d{4,8}\b|\b\d{4,8}\b\s*(is|as)\s+(your|the)\s+(otp|one[- ]time password|verification code)/i.test(text) && !/\b(debited|credited)\b|\bspent\b|\bwithdrawn\b/i.test(text)) { await logHit('OTP skip', text.length); return json({ ok: true, skipped: 'otp' }); } // only a real OTP code message; a 'never share your OTP' footer next to a UPI ref number is not one
+    const mid = typeof body.id === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(body.id) ? body.id : '';
+    const h = await sha(mid ? 'gm:' + mid : 'sms4:' + text); // Gmail: dedupe by message id; SMS: by text // v2: earlier mis-parsed messages can be re-sent once
     if (await env.DB.prepare('SELECT 1 FROM seen_hashes WHERE hash=?').bind(h).first()) { await logHit('duplicate', text.length); return json({ ok: true, duplicate: true }); }
     await env.DB.prepare('INSERT INTO seen_hashes(hash,ts) VALUES(?,?)').bind(h, nowIso()).run();
-    await toInbox(env, 'sms', { text, date: today(), area: ['personal', 'business', 'trading'].includes(body.area) ? body.area : 'personal' }, h);
+    await toInbox(env, 'sms', { text, id: mid, date: /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : today(), area: ['personal', 'business', 'trading'].includes(body.area) ? body.area : 'personal' }, h);
     await logHit('✅ வந்தது', text.length);
     return json({ ok: true, sealed: true });
   }

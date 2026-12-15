@@ -9,7 +9,7 @@ function cur(s) { s = s.toLowerCase(); return s.startsWith('q') ? 'QAR' : 'INR';
 export function parseBankSms(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   const low = t.toLowerCase();
-  if (!t || /\b(otp|one[- ]time password|verification code)\b[^0-9]{0,30}\d{4,8}\b|\b\d{4,8}\b[^0-9]{0,30}\b(otp|one[- ]time password)\b/.test(low)) return null;
+  if (!t || (/\b(otp|one[- ]time password|verification code)\b\s*(is|:|-|=)?\s*\d{4,8}\b|\b\d{4,8}\b\s*(is|as)\s+(your|the)\s+(otp|one[- ]time password|verification code)/i.test(t) && !/\b(debited|credited)\b|\bspent\b|\bwithdrawn\b/i.test(t))) return null;
   const m = new RegExp(CUR + '\\s*' + AMT, 'i').exec(t) || new RegExp(AMT + '\\s*' + CUR, 'i').exec(t);
   if (!m) return null;
   let amount; let currency;
@@ -26,11 +26,12 @@ export function parseBankSms(text) {
   if (!realTxn) return null;
   if (/(pre-?approved|\boffer\b|eligible|apply now|\bup ?to\b|\bupto\b|instant loan|personal loan of|limit of|avail|click here|\bt&c\b|congratulations|you can get|get up)/.test(low) && !/(has been|was|is) (debited|credited)|debited from|credited to/.test(low)) return null;
   let party = '';
-  for (const re of [/\bvpa\s+([A-Za-z0-9@&.\-]{3,40})/i, /\b(?:to|at|towards)\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i, /\binfo[:\-]?\s*([A-Za-z0-9@&.\-\/ ]{3,40})/i, /\bfrom\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i]) {
+  for (const re of [/\bupi\/(?:dr|cr|p2[pm])\/\d+\/([A-Za-z][A-Za-z &]{1,30})/i, /\bvpa\s+([A-Za-z0-9@&.\-]{3,40})/i, /\b(?:to|at|towards)\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i, /\binfo[:\-]?\s*([A-Za-z0-9@&.\-\/ ]{3,40})/i, /\bfrom\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i]) {
     const pm = re.exec(t); if (pm) { party = pm[1].replace(/\s+(on|ref|avl|avbl|bal|upi|txn|dated?|with|using|card|via|by)\b.*$/i, '').replace(/[.\s]+$/, '').trim(); if (party) break; }
   }
   const lm = /(?:a\/c|acct|account|card|a\/c no\.?)[^0-9]{0,12}?(?:[x*]+\s*)?(\d{4})\b/i.exec(t) || /(?:ending|ending with|xx|\*\*)\s*(\d{4})\b/i.exec(t);
   const bm = /(?:avl|avbl|available|aval)\.?\s*(?:bal|balance|bal\.)[^0-9]{0,14}([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i.exec(t);
+  if (!party) party = t.replace(/\s+/g, ' ').slice(0, 40);
   return { amount, currency, kind, party, category: guessCategory(low + ' ' + party.toLowerCase()), last4: lm ? lm[1] : '', balance: bm ? num(bm[1]) : null };
 }
 
