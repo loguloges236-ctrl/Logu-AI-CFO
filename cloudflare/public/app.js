@@ -3,6 +3,7 @@ import * as St from './lib/store.js';
 import { computeAll, chatReply, upcomingNotes } from './lib/compute.js';
 import { parseStatementRows, parsePdfLines, toTxns } from './lib/statement.js';
 import { parseReceipt, parseNoteLines } from './lib/receipt.js';
+import { prepImage } from './lib/ocrprep.js';
 import { monthSummary, fmt as fmtI } from './lib/calc.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -157,7 +158,7 @@ async function home() {
   <h2>இந்த மாசம் (${m.month})</h2><div class="grid3">${card('personal', 'Personal')}${card('business', 'Business')}${card('trading', 'Trading')}</div>
   <div class="card" style="margin-top:8px"><div class="row"><span class="grow">வந்தது</span><b class="pos">${money(m.total.in)}</b></div><div class="row"><span class="grow">போனது</span><b class="neg">${money(m.total.out)}</b></div><div class="row"><span class="grow">மிச்சம்</span><b class="${cls(m.total.net)}">${money(m.total.net)}</b></div></div>
   ${(St.S.data.meta.review || []).length ? `<h2>📥 படிக்க முடியாத SMS / mail (${St.S.data.meta.review.length})</h2><div class="card">${St.S.data.meta.review.slice(0, 10).map((r) => `<div class="row" style="align-items:flex-start"><div class="grow small">${esc(r.text.slice(0, 220))}<div class="muted small">${r.date}</div></div><button class="sec" ${act(() => reviewToEntry(r))}>➕</button><button class="x" ${act(async () => { await St.dismissReview(r.id); await refresh(); })}>✕</button></div>`).join('')}<div class="muted small">இதை Claude-கிட்ட காட்டுங்க (account number மறைச்சு) — format-க்கு ஏத்த மாதிரி fix பண்ணலாம்.</div></div>` : ''}
-  <button style="width:100%;margin-bottom:10px" ${act(() => $('#photofile').click())}>📸 Bill / Receipt / கை எழுத்து குறிப்பு photo</button><input type="file" id="photofile" accept="image/*" style="display:none">
+  <div class="seg" style="margin-bottom:10px"><button ${act(() => { PHOTO_LANG = 'eng'; $('#photofile').click(); })}>📸 Bill photo</button><button class="sec" ${act(() => { PHOTO_LANG = 'tam'; $('#photofile').click(); })}>📸 தமிழ் bill</button><button class="sec" ${act(pasteText)}>📋 Live Text paste</button></div><input type="file" id="photofile" accept="image/*" style="display:none">
   <details class="card" open><summary>➕ வரவு / செலவு சேர்க்க</summary>${form([
     { k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA },
     { k: 'amount', label: 'தொகை', type: 'number', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: CUR },
@@ -392,18 +393,20 @@ function editTxn(id) {
 }
 
 // ---------- photo: bill / receipt / handwritten note → entries (OCR on this phone) ----------
-let tessWorker = null;
-async function shrink(file, max = 1800) {
-  const img = await createImageBitmap(file); const k = Math.min(1, max / Math.max(img.width, img.height));
-  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-  const g = c.getContext('2d'); g.filter = 'grayscale(1) contrast(1.3)'; g.drawImage(img, 0, 0, c.width, c.height);
-  return new Promise((res) => c.toBlob(res, 'image/jpeg', 0.92));
-}
-async function ocr(file, onp) {
+let tessWorker = null; let tessLang = ''; let PHOTO_LANG = 'eng';
+async function ocr(file, onp, lang = 'eng') {
   await loadScript('/vendor/tess/tesseract.min.js');
-  if (!tessWorker) tessWorker = await window.Tesseract.createWorker(['eng', 'tam'], 1, { workerPath: '/vendor/tess/worker.min.js', corePath: '/vendor/tess/', langPath: '/vendor/tess/lang', workerBlobURL: false, gzip: true, logger: (m) => m.progress && onp(m.status, m.progress) });
-  const { data } = await tessWorker.recognize(await shrink(file));
+  if (tessWorker && tessLang !== lang) { await tessWorker.terminate(); tessWorker = null; }
+  if (!tessWorker) { tessWorker = await window.Tesseract.createWorker(lang === 'tam' ? ['eng', 'tam'] : 'eng', 1, { workerPath: '/vendor/tess/worker.min.js', corePath: '/vendor/tess/', langPath: '/vendor/tess/lang', workerBlobURL: false, gzip: true, logger: (m) => m.progress && onp(m.status, m.progress) }); tessLang = lang; }
+  const { data } = await tessWorker.recognize(await prepImage(file, { mode: 'gray' }));
   return data.text || '';
+}
+// Paste text copied with iPhone Live Text (Photos → photo → Live Text button → Select All → Copy) — Apple's own on-phone reader, best for handwriting
+async function pasteText() {
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch { /* user can paste by hand below */ }
+  if (t && /\d/.test(t)) return photoResult(t);
+  sheet('📋 Text paste', `<div class="muted small">iPhone Photos-ல bill photo-வ திறந்து → கீழ வலது மூலையில இருக்கிற <b>Live Text</b> button → <b>Select All</b> / <b>Copy</b> → இங்க paste பண்ணுங்க.</div><textarea id="pastet" rows="10" placeholder="இங்க paste பண்ணுங்க"></textarea><button style="width:100%;margin-top:6px" ${act(() => photoResult($('#pastet').value))}>✅ கணக்கு போடு</button>`);
 }
 function photoResult(text) {
   const r = parseReceipt(text); const lines = parseNoteLines(text);
@@ -413,14 +416,15 @@ function photoResult(text) {
   <div id="pbill">${form([{ k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA, val: guess }, { k: 'amount', label: 'தொகை (சரி பாருங்க)', type: 'number', val: r.amount ?? '', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: r.currency }, { k: 'category', label: 'Category', val: r.category }, { k: 'date', label: 'Date', type: 'date', val: r.date || today() }, { k: 'note', label: 'கடை / விவரம்', val: r.merchant, full: true }], async (d) => { await St.add('txns', d, { source: 'photo' }); closeSheet(); toast('✅ Bill entry சேர்ந்தது'); await refresh(); }, '✅ Save')}</div>
   <div id="plist" style="display:none">${lines.length ? lines.map((e, i) => `<label class="row"><input type="checkbox" data-i="${i}" checked style="width:auto"><span class="grow">${esc(e.line)}<div class="muted small">${e.kind === 'in' ? 'வரவு' : 'செலவு'} • ${St.ruleArea(e.note) || e.area}</div></span><b>${e.currency === 'QAR' ? 'QAR ' : '₹'}${fmt(e.amount)}</b></label>`).join('') + `<button style="width:100%;margin-top:8px" ${act(async () => { const sel = [...document.querySelectorAll('#plist input[type=checkbox]')].filter((c) => c.checked).map((c) => lines[+c.dataset.i]); for (const e of sel) await St.add('txns', { kind: e.kind, area: e.area, amount: e.amount, currency: e.currency, category: e.category, note: e.note || e.line }, { source: 'photo' }); closeSheet(); toast(`✅ ${sel.length} entries சேர்ந்தது`); await refresh(); })}>✅ Select பண்ணதை Save</button>` : '<div class="muted">தொகை உள்ள வரி எதுவும் கிடைக்கல</div>'}</div>
   <details><summary>படிச்ச text (திருத்தலாம்)</summary><textarea id="ocrtext" rows="8">${esc(text)}</textarea><button class="sec" style="width:100%;margin-top:6px" ${act(() => photoResult($('#ocrtext').value))}>🔄 திருத்தின text-ல இருந்து மறுபடி கணக்கு</button></details>
-  <div class="muted small" style="margin-top:6px">Photo இந்த phone-லயே படிக்கப்படுது — server-க்கு போகாது. கை எழுத்து சரியா படிக்காம போகலாம்; Save-க்கு முன்னாடி தொகையை சரி பாருங்க.</div>`);
+  <div class="muted small" style="margin-top:6px">Photo இந்த phone-லயே படிக்கப்படுது — server-க்கு போகாது. Save-க்கு முன்னாடி தொகையை சரி பாருங்க. கை எழுத்து / மங்கலான bill-க்கு <b>📋 Live Text paste</b> தான் best.</div>`);
 }
 document.addEventListener('change', async (e) => {
   if (e.target.id !== 'photofile' || !e.target.files[0]) return;
   const file = e.target.files[0]; e.target.value = '';
   sheet('📸 படிக்குது…', '<div id="ocrp" class="muted">தயாராகுது… (முதல் தடவை OCR files download ஆகும், கொஞ்சம் நேரம் ஆகும்)</div><div class="bar" style="margin-top:8px"><i id="ocrbar" style="width:0%"></i></div>');
   try {
-    const text = await ocr(file, (st, pr) => { const b = $('#ocrbar'); if (b) b.style.width = Math.round(pr * 100) + '%'; const p = $('#ocrp'); if (p) p.textContent = (st.includes('recogn') ? 'படிக்குது' : 'தயாராகுது') + '… ' + Math.round(pr * 100) + '%'; });
+    const text = await ocr(file, (st, pr) => { const b = $('#ocrbar'); if (b) b.style.width = Math.round(pr * 100) + '%'; const p = $('#ocrp'); if (p) p.textContent = (st.includes('recogn') ? 'படிக்குது' : 'தயாராகுது') + '… ' + Math.round(pr * 100) + '%'; }, PHOTO_LANG);
+    if (text.replace(/\s/g, '').length < 15) return sheet('📸 Photo', `<div class="alert yellow">Photo-ல எழுத்து சரியா தெரியல. நல்ல வெளிச்சத்துல, bill மட்டும் frame-ல வர்ற மாதிரி நேரா எடுங்க. இல்லைன்னா <b>📋 Live Text paste</b> use பண்ணுங்க (கை எழுத்துக்கு அது தான் best).</div><button style="width:100%;margin-top:8px" ${act(pasteText)}>📋 Live Text paste</button>`);
     photoResult(text);
   } catch (err) { sheet('📸 Photo', `<div class="alert red">❌ ${esc(err.message || String(err))}</div>`); }
 });

@@ -202,3 +202,13 @@ test('debt by chat', async () => {
   assert.equal(chatIntent('Kumaresan kadan 2 lakh 2 rupees vatti').intent, 'debt_add');
   assert.equal(chatIntent('petrol 50 QAR').intent, 'entry');
 });
+
+test('receipt total: skips qty/cash, next-line total, OCR digit slips', async () => {
+  const { parseReceipt } = await import('../public/lib/receipt.js');
+  assert.equal(parseReceipt('SRI MURUGAN\nGRAND TOTAL Rs. 4,495.80\nTotal Qty: 16').amount, 4495.8);
+  assert.equal(parseReceipt('LULU\nTOTAL QR 51.25\nCASH QR 60.00').amount, 51.25);
+  assert.equal(parseReceipt('SHOP\nNet Amount\n1,250.00').amount, 1250);
+  assert.equal(parseReceipt('KADAI\nTotal Rs 45O.0O\nPh 9876543210').amount, 450);
+  const r = parseReceipt('Bill\nTotal Items 5\nAmount Payable 2,380');
+  assert.equal(r.amount, 2380); assert.ok(!/Total/.test(r.merchant));
+});
