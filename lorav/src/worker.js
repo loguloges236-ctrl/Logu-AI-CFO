@@ -55,8 +55,8 @@ async function audit(env, req, userId, action, kind = '', ref = '') {
 async function vapid(env) { let v = await getSetting(env, 'vapid'); if (!v) { v = await makeVapidKeys(); await setSetting(env, 'vapid', v); } return v; }
 async function pushTo(env, sql, data, ...b) {
   const subs = await all(env, sql, ...b); if (!subs.length) return 0;
-  const v = await vapid(env); let ok = 0;
-  for (const s of subs) { try { const st = await sendPush(s, data, v); if (st === 404 || st === 410) await env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(s.endpoint).run(); else if (st < 300) ok++; } catch (e) { console.log('push fail', e.message); } }
+  const v = await vapid(env); let ok = 0; const subject = (await getSetting(env, 'origin')) || 'https://lorav-cfo.workers.dev'; // Apple needs a real https / mailto subject
+  for (const s of subs) { try { const st = await sendPush(s, data, v, subject); if (st === 404 || st === 410) await env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(s.endpoint).run(); else if (st < 300) ok++; } catch (e) { console.log('push fail', e.message); } }
   return ok;
 }
 const pushAdmins = (env, data) => pushTo(env, "SELECT p.* FROM push_subs p JOIN users u ON u.id=p.user_id WHERE u.roles LIKE '%\"admin\"%' AND u.status='active'", data);
@@ -146,6 +146,7 @@ async function api(req, env, url) {
 
   const me = await sessionUser(env, req);
   if (!me) return bad('Login பண்ணுங்க', 401);
+  if ((await getSetting(env, 'origin')) !== url.origin) await setSetting(env, 'origin', url.origin);
   if (m !== 'GET' && req.headers.get('X-Lorav') !== '1') return bad('CSRF', 403);
   const myRoles = roles(me); const admin = myRoles.includes('admin');
 
