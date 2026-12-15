@@ -491,7 +491,16 @@ async function ocr(file, onp, lang = 'eng') {
   await loadScript('/vendor/tess/tesseract.min.js');
   if (tessWorker && tessLang !== lang) { await tessWorker.terminate(); tessWorker = null; }
   if (!tessWorker) { tessWorker = await window.Tesseract.createWorker(lang === 'tam' ? ['eng', 'tam'] : 'eng', 1, { workerPath: '/vendor/tess/worker.min.js', corePath: '/vendor/tess/', langPath: '/vendor/tess/lang', workerBlobURL: false, gzip: true, logger: (m) => m.progress && onp(m.status, m.progress) }); tessLang = lang; }
-  const { data } = await tessWorker.recognize(await prepImage(file, { mode: 'gray' }));
+  // photo may be sideways: quick small read in 4 directions, keep the clearest one, then read it properly
+  let best = { rot: 0, conf: -1 };
+  for (const rot of [0, 90, 270, 180]) {
+    const q = await tessWorker.recognize(await prepImage(file, { mode: 'gray', target: 900, rotate: rot }));
+    const words = (q.data.text.match(/[A-Za-z]{4,}/g) || []).length;
+    const score = q.data.confidence + words * 0.5;
+    if (score > best.conf) best = { rot, conf: score };
+    if (q.data.confidence > 75) break;
+  }
+  const { data } = await tessWorker.recognize(await prepImage(file, { mode: 'gray', rotate: best.rot }));
   return data.text || '';
 }
 // Paste text copied with iPhone Live Text (Photos → photo → Live Text button → Select All → Copy) — Apple's own on-phone reader, best for handwriting
@@ -504,9 +513,10 @@ async function pasteText() {
 function photoResult(text) {
   const r = parseReceipt(text); const lines = parseNoteLines(text);
   const guess = St.ruleArea(r.merchant) || 'personal';
-  sheet('📸 Photo-ல இருந்து', `
+  const vHead = r.voucher ? `<div class="alert green">🧾 Money receipt: ${esc(r.merchant || '?')} கிட்ட இருந்து வரவு${r.pending ? ` • இன்னும் வர வேண்டியது ₹${fmt(r.pending)}` : ''}</div>` : (!r.amount ? '<div class="alert yellow">தொகை கண்டுபிடிக்கல. கை எழுத்தை இந்த phone OCR சரியா படிக்காது — <b>📋 Live Text paste</b> use பண்ணுங்க, இல்லன்னா கீழ தொகையை type பண்ணுங்க.</div>' : '');
+  sheet('📸 Photo-ல இருந்து', `${vHead}
   <div class="seg"><button ${act(() => { $('#pbill').style.display = ''; $('#plist').style.display = 'none'; })}>🧾 Bill (ஒரு entry)</button><button class="sec" ${act(() => { $('#pbill').style.display = 'none'; $('#plist').style.display = ''; })}>📝 குறிப்பு list (${lines.length})</button></div>
-  <div id="pbill">${form([{ k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA, val: guess }, { k: 'amount', label: 'தொகை (சரி பாருங்க)', type: 'number', val: r.amount ?? '', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: r.currency }, { k: 'category', label: 'Category', val: r.category }, { k: 'date', label: 'Date', type: 'date', val: r.date || today() }, { k: 'note', label: 'கடை / விவரம்', val: r.merchant, full: true }], async (d) => { await St.add('txns', d, { source: 'photo' }); closeSheet(); toast('✅ Bill entry சேர்ந்தது'); await refresh(); }, '✅ Save')}</div>
+  <div id="pbill">${form([{ k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']], val: r.kind || 'out' }, { k: 'area', label: 'Area', type: 'select', opts: AREA, val: r.area || guess }, { k: 'amount', label: 'தொகை (சரி பாருங்க)', type: 'number', val: r.amount ?? '', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: r.currency }, { k: 'category', label: 'Category', val: r.category }, { k: 'date', label: 'Date', type: 'date', val: r.date || today() }, { k: 'note', label: 'கடை / விவரம்', val: r.voucher ? `${r.merchant}${r.bill ? ' • Bill ' + r.bill : ''}${r.pending ? ' • Pending ₹' + fmt(r.pending) : ''}` : r.merchant, full: true }], async (d) => { await St.add('txns', d, { source: 'photo' }); closeSheet(); toast('✅ Bill entry சேர்ந்தது'); await refresh(); }, '✅ Save')}</div>
   <div id="plist" style="display:none">${lines.length ? lines.map((e, i) => `<label class="row"><input type="checkbox" data-i="${i}" checked style="width:auto"><span class="grow">${esc(e.line)}<div class="muted small">${e.kind === 'in' ? 'வரவு' : 'செலவு'} • ${St.ruleArea(e.note) || e.area}</div></span><b>${e.currency === 'QAR' ? 'QAR ' : '₹'}${fmt(e.amount)}</b></label>`).join('') + `<button style="width:100%;margin-top:8px" ${act(async () => { const sel = [...document.querySelectorAll('#plist input[type=checkbox]')].filter((c) => c.checked).map((c) => lines[+c.dataset.i]); for (const e of sel) await St.add('txns', { kind: e.kind, area: e.area, amount: e.amount, currency: e.currency, category: e.category, note: e.note || e.line }, { source: 'photo' }); closeSheet(); toast(`✅ ${sel.length} entries சேர்ந்தது`); await refresh(); })}>✅ Select பண்ணதை Save</button>` : '<div class="muted">தொகை உள்ள வரி எதுவும் கிடைக்கல</div>'}</div>
   <details><summary>படிச்ச text (திருத்தலாம்)</summary><textarea id="ocrtext" rows="8">${esc(text)}</textarea><button class="sec" style="width:100%;margin-top:6px" ${act(() => photoResult($('#ocrtext').value))}>🔄 திருத்தின text-ல இருந்து மறுபடி கணக்கு</button></details>
   <div class="muted small" style="margin-top:6px">Photo இந்த phone-லயே படிக்கப்படுது — server-க்கு போகாது. Save-க்கு முன்னாடி தொகையை சரி பாருங்க. கை எழுத்து / மங்கலான bill-க்கு <b>📋 Live Text paste</b> தான் best.</div>`);

@@ -1,12 +1,13 @@
 // Clean up a phone photo before OCR (runs on this phone; works on iPhone Safari — no ctx.filter needed)
 // 1) resize so text is big enough  2) grayscale  3) remove shadows (adaptive threshold)  4) light border
-export async function prepImage(file, { mode = 'bw', target = 2200 } = {}) {
+export async function prepImage(file, { mode = 'bw', target = 2200, rotate = 0 } = {}) {
   const img = await createImageBitmap(file);
   const k = Math.min(2.5, target / Math.max(img.width, img.height)); // small photos are upscaled too
-  const w = Math.round(img.width * k), h = Math.round(img.height * k);
+  const iw = Math.round(img.width * k), ih = Math.round(img.height * k); const side = rotate % 180 !== 0;
+  const w = side ? ih : iw, h = side ? iw : ih;
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const g = c.getContext('2d', { willReadFrequently: true });
-  g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, w, h);
+  g.imageSmoothingQuality = 'high'; g.translate(w / 2, h / 2); g.rotate((rotate * Math.PI) / 180); g.drawImage(img, -iw / 2, -ih / 2, iw, ih); g.setTransform(1, 0, 0, 1, 0, 0);
   const id = g.getImageData(0, 0, w, h); const d = id.data; const n = w * h;
   const gray = new Uint8ClampedArray(n);
   for (let i = 0, j = 0; i < n; i++, j += 4) gray[i] = (d[j] * 0.299 + d[j + 1] * 0.587 + d[j + 2] * 0.114) | 0;

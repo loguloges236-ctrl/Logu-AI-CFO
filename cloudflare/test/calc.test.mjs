@@ -241,3 +241,12 @@ test('chat understands more Tanglish', async () => {
   assert.equal(c('2 lakh stock vangalama'), 'afford');
   assert.equal(c('Kumaresan kadan 2 lakh 2 rupees vatti'), 'debt_add');
 });
+
+test('money receipt voucher (handwritten, via Live Text)', async () => {
+  const { parseReceipt, wordsToNumber } = await import('../public/lib/receipt.js');
+  assert.equal(wordsToNumber('Three thousand Seven hundred thirty only'), 3730);
+  const r = parseReceipt('LORAV\nNo. 130\nDate. 15/12/26\nReceived with thanks from....Abinaya Traders.......\na sum of Rupees....One thousand only.......\nPending Amount...Three thousand Seven hundred thirty only\nagainst PART Payment of Bill No. 161 ....... Date 16/11/2026\nRs. 1000/-');
+  assert.equal(r.amount, 1000); assert.equal(r.kind, 'in'); assert.equal(r.area, 'business'); assert.equal(r.merchant, 'Abinaya Traders'); assert.equal(r.pending, 3730); assert.equal(r.bill, '161');
+  const t = parseReceipt('ceived with hans Jn FARIS\nPayment of Bill NO. .Ndokwveueeeee');
+  assert.equal(t.kind, 'in'); assert.equal(t.bill, ''); assert.equal(t.amount, null);
+});
