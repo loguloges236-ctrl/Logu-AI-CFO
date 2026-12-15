@@ -13,7 +13,7 @@
 
 const URL = 'https://logu-ai-cfo.82gpj92hfn.workers.dev/api/sms';
 const KEY = 'PASTE_YOUR_lg_KEY_HERE';
-const QUERY = 'newer_than:3d (debited OR credited) -label:logu-cfo';
+const QUERY = 'newer_than:3d (debited OR credited OR debit OR credit OR spent OR withdrawn) -label:logu-cfo';
 
 function sendBankMails() {
   const label = GmailApp.getUserLabelByName('logu-cfo') || GmailApp.createLabel('logu-cfo');

@@ -9,7 +9,7 @@ function cur(s) { s = s.toLowerCase(); return s.startsWith('q') ? 'QAR' : 'INR';
 export function parseBankSms(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   const low = t.toLowerCase();
-  if (!t || /\botp\b|one time password|verification code/.test(low)) return null;
+  if (!t || /\b(otp|one[- ]time password|verification code)\b[^0-9]{0,30}\d{4,8}\b|\b\d{4,8}\b[^0-9]{0,30}\b(otp|one[- ]time password)\b/.test(low)) return null;
   const m = new RegExp(CUR + '\\s*' + AMT, 'i').exec(t) || new RegExp(AMT + '\\s*' + CUR, 'i').exec(t);
   if (!m) return null;
   let amount; let currency;

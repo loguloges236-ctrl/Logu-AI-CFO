@@ -155,3 +155,10 @@ test('receipt + handwritten note parsing', () => {
   const n = parseNoteLines('14/12\npetrol 200\nsales 25000\nபால் 50');
   assert.deepEqual(n.map((x) => [x.amount, x.kind, x.area]), [[200, 'out', 'personal'], [25000, 'in', 'business'], [50, 'out', 'personal']]);
 });
+
+test('bank email with OTP footer is still a transaction', () => {
+  const s = parseBankSms('Dear Customer, Rs.250.00 has been debited from account **4321 to VPA zomato@hdfc on 14-12-26. Your UPI transaction reference number is 434918876543. Please never share your OTP, PIN or password with anyone.');
+  assert.ok(s); assert.equal(s.amount, 250); assert.equal(s.kind, 'out'); assert.equal(s.last4, '4321');
+  assert.equal(parseBankSms('123456 is your OTP for txn of Rs 500 at Amazon'), null);
+  assert.equal(parseBankSms('Your OTP is 123456 for Rs 500'), null);
+});
