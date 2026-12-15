@@ -56,16 +56,17 @@ const BIZ_WORDS = /(sales|sale|stock|purchase|client|supplier|shop|கடை|bus
 const TRD_WORDS = /(trade|trading|dhan|nifty|banknifty|option|f&o|fno)/i;
 
 export function parseChatEntry(msg) {
-  const m = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|l|lakh|லட்சம்|ஆயிரம்)?\s*(qar|qr|ரியால்|riyal|inr|rs|ரூ|₹)?/i.exec(msg);
+  const m = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k\b|l\b|lakhs?\b|லட்சம்|ஆயிரம்)?\s*(qar|qr|ரியால்|riyal|inr|rs|ரூ|₹)?/i.exec(msg);
   if (!m) return null;
   let amount = num(m[1]);
   const mult = (m[2] || '').toLowerCase();
-  if (mult === 'k' || mult === 'ஆயிரம்') amount *= 1000; if (mult === 'l' || mult === 'lakh' || mult === 'லட்சம்') amount *= 100000;
+  if (mult === 'k' || mult === 'ஆயிரம்') amount *= 1000; if (mult === 'l' || mult === 'lakh' || mult === 'lakhs' || mult === 'லட்சம்') amount *= 100000;
   const currency = /(qar|qr|ரியால்|riyal)/i.test(msg) ? 'QAR' : 'INR';
+  const neg = new RegExp('(^|[\\s:=(])[-−–]\\s*' + m[1].replace(/[.,]/g, '[.,]')).test(msg) || /(minus|mainus|mynus|மைனஸ்|overdraft|\bod\b|\bdr\b|negative)/i.test(msg);
   const kind = IN_WORDS.test(msg) ? 'in' : 'out';
   const area = TRD_WORDS.test(msg) ? 'trading' : BIZ_WORDS.test(msg) ? 'business' : 'personal';
   const note = msg.replace(m[0], '').replace(/\s+/g, ' ').trim();
-  return { amount, currency, kind, area, note, category: guessCategory(msg.toLowerCase()) };
+  return { amount, currency, kind, area, note, neg, category: guessCategory(msg.toLowerCase()) };
 }
 
 
@@ -105,7 +106,7 @@ export function chatIntent(msg) {
   const s = msg.toLowerCase().trim();
   if (/^(help|உதவி|\?|என்ன பண்ண முடியும்)/.test(s)) return { intent: 'help' };
   const buy = /(வாங்கலாமா|can i (buy|spend|afford)|afford|செலவு பண்ணலாமா|purchase பண்ணலாமா)/.test(s);
-  const amt = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k|l|lakh|லட்சம்|ஆயிரம்)?/i.exec(s);
+  const amt = /([0-9][0-9,]*(?:\.[0-9]+)?)\s*(k\b|l\b|lakhs?\b|லட்சம்|ஆயிரம்)?/i.exec(s);
   if (buy && amt) { let a = num(amt[1]); const u = (amt[2] || '').toLowerCase(); if (u === 'k' || u === 'ஆயிரம்') a *= 1000; if (u === 'l' || u === 'lakh' || u === 'லட்சம்') a *= 100000; return { intent: 'afford', amount: a }; }
   if (/(கடன்|debt|loan|emi|kadan)/.test(s) && /(எப்போ|when|முடியும்|free|plan|eppo|mudiyum)/.test(s)) return { intent: 'debt' };
   if (parseDebtEntry(msg)) return { intent: 'debt_add' };

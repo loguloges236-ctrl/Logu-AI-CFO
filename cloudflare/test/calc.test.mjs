@@ -218,3 +218,10 @@ test('currency split: QAR on hand vs India net worth', async () => {
   const r = currencySplit({ assets: [{ currency: 'QAR', kind: 'savings', value: 450 }, { currency: 'INR', kind: 'savings', value: 40000 }, { currency: 'INR', kind: 'fd', value: 100000 }], debts: [{ balance: 194000 }], items: [], dues: [], txns: [{ date: '2026-12-10', currency: 'QAR', kind: 'out', amount: 50 }, { date: '2026-12-11', currency: 'INR', kind: 'out', amount: 3000 }], fx: 23 }, '2026-12');
   assert.equal(r.qar.cash, 450); assert.equal(r.qar.out, 50); assert.equal(r.inr.cash, 40000); assert.equal(r.inr.out, 3000); assert.equal(r.inr.net, -54000);
 });
+
+test('minus balance by chat', async () => {
+  const { parseChatEntry, chatIntent } = await import('../public/lib/text.js');
+  for (const m of ['-1951.54 irukku', 'current account -1,951.54 irukku', '1951.54 minus la irukku']) { assert.equal(chatIntent(m).intent, 'balance', m); const e = parseChatEntry(m); assert.equal(e.amount, 1951.54, m); assert.equal(e.neg, true, m); }
+  assert.equal(parseChatEntry('NRO 25000 irukku').neg, false);
+  assert.equal(parseChatEntry('petrol 50 QAR').neg, false);
+});

@@ -4,6 +4,7 @@ import { computeAll, chatReply, upcomingNotes } from './lib/compute.js';
 import { parseStatementRows, parsePdfLines, toTxns, accountInfo, closingFromRows, splitByAccount } from './lib/statement.js';
 import { parseReceipt, parseNoteLines } from './lib/receipt.js';
 import { prepImage } from './lib/ocrprep.js';
+import { parseChatEntry } from './lib/text.js';
 import { monthSummary, fmt as fmtI } from './lib/calc.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -95,10 +96,21 @@ function shell() {
     try {
       const r = chatReply(v, O);
       if (r.balance) {
-        const b = r.balance; const name = b.currency === 'QAR' ? 'Bank (QAR)' : 'Bank (INR)';
-        const ex = St.S.data.assets.find((a) => a.name === name);
-        if (ex) await St.update('assets', ex.id, { value: b.amount }); else await St.add('assets', { name, kind: 'savings', area: 'personal', value: b.amount, currency: b.currency });
-        say(`✅ ${name} balance ${b.currency === 'QAR' ? 'QAR ' + fmt(b.amount) : '₹' + fmt(b.amount)}-ஆ update ஆச்சு (இது செலவு இல்லை, சொத்து). Plan → சொத்து / Accounts-ல பார்க்கலாம்.`, 'bot'); await refresh();
+        let b = r.balance; const low = v.toLowerCase();
+        const l4 = St.S.data.assets.find((a) => a.last4 && new RegExp('\\b' + a.last4 + '\\b').test(v));
+        if (l4) { const e2 = parseChatEntry(v.replace(new RegExp('\\b' + l4.last4 + '\\b'), ' ')); if (e2) b = e2; } // "4819 la 25000" → 25000, not 4819
+        const val = b.neg ? -b.amount : b.amount;
+        const banks = St.S.data.assets.filter((a) => a.currency === b.currency && ['savings', 'cash', 'emergency'].includes(a.kind));
+        // which account? by last 4 digits, NRO / NRE / current, or bank name said in the message
+        const said = banks.filter((a) => (a.last4 && low.includes(a.last4)) || ['nro', 'nre', 'current', 'savings', 'hdfc', 'icici', 'sbi', 'axis', 'kotak', 'iob', 'canara', 'kvb', 'tmb', 'cub', 'federal', 'indian'].some((w) => low.includes(w) && a.name.toLowerCase().includes(w)));
+        const real = banks.filter((a) => !/^Bank \((INR|QAR)\)$/.test(a.name));
+        let acc = said.length === 1 ? said[0] : null;
+        if (!acc && !said.length && real.length === 1) acc = real[0];
+        if (!acc && !said.length && !real.length) acc = banks.find((a) => a.name === (b.currency === 'QAR' ? 'Bank (QAR)' : 'Bank (INR)')) || null;
+        if (!acc && (said.length > 1 || real.length > 1)) { say(`எந்த account Boss? இப்படி சொல்லுங்க: ${(said.length ? said : real).map((a) => `"${a.name.split(' ').filter((w) => /nro|nre|current|savings/i.test(w))[0] || (a.last4 || a.name)} ${val} irukku"`).join(' / ')}`, 'bot'); return; }
+        const sym = (n) => (n < 0 ? '-' : '') + (b.currency === 'QAR' ? 'QAR ' : '₹') + fmt(Math.abs(n));
+        if (acc) await St.setAccountBalance(acc.id, val, today()); else acc = (await St.add('assets', { name: b.currency === 'QAR' ? 'Bank (QAR)' : 'Bank (INR)', kind: 'savings', area: 'personal', value: val, currency: b.currency })).row;
+        say(`✅ ${acc.name} balance ${sym(val)}-ஆ update ஆச்சு${val < 0 ? ' (minus / overdraft)' : ''} — இது செலவு இல்லை, account இருப்பு.`, 'bot'); await refresh();
       } else if (r.debt) {
         const d = r.debt; const ex = St.S.data.debts.find((x) => x.name.toLowerCase() === d.name.toLowerCase());
         const bal = d.currency === 'QAR' ? Math.round(d.balance * St.fxNow()) : d.balance;
