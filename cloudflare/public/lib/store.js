@@ -5,8 +5,8 @@ import { parseBankSms } from './text.js';
 
 export const TABLES = {
   txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text', account: 'int' } },
-  assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', payee: 'text', note: 'text' } },
-  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', due_day: 'int', area: ['personal', 'business', 'trading'], last4: 'text', note: 'text' } },
+  assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', note: 'text' } },
+  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', due_day: 'int', area: ['personal', 'business', 'trading'], last4: 'text', payee: 'text', note: 'text' } },
   goals: { fields: { name: 'text!', target: 'num', target_date: 'date', saved: 'num', priority: 'int', inflation: 'num' } },
   items: { fields: { name: 'text!', unit: 'text', qty: 'num', cost: 'num', price: 'num', reorder_level: 'num', gst_rate: 'num' } },
   stock_moves: { chunk: true, fields: { item_id: 'int', date: 'date', kind: ['sell', 'buy', 'adjust'], qty: 'num', rate: 'num', party: 'text', note: 'text' } },
@@ -166,14 +166,22 @@ export async function add(t, body, opts = {}) {
     item.qty += row.kind === 'sell' ? -row.qty : row.qty; if (row.kind === 'buy' && row.rate > 0) item.cost = row.rate; dirty.push('items');
     if (row.kind !== 'adjust' && row.rate > 0) pushRow('txns', { date: row.date, area: 'business', kind: row.kind === 'sell' ? 'in' : 'out', amount: row.qty * row.rate, currency: 'INR', amount_inr: row.qty * row.rate, category: row.kind === 'sell' ? 'sales' : 'purchase', note: `${item.name} × ${row.qty}${row.party ? ' • ' + row.party : ''}`, source: 'stock' }, dirty);
   }
-  const r = pushRow(t, row, dirty, opts.extra || {});
+  const extra = { ...(opts.extra || {}) };
+  if (t === 'txns' && row.currency === 'QAR' && !row.account && ['manual', 'chat', 'photo'].includes(row.source)) {
+    const a = S.data.assets.find((x) => x.name === 'Bank (QAR)') || S.data.assets.find((x) => x.currency === 'QAR' && ['cash', 'savings'].includes(x.kind));
+    if (a) { a.value = Math.round((a.value + (row.kind === 'in' ? row.amount : -row.amount)) * 100) / 100; extra.bal_adj = a.id; dirty.push('assets'); }
+  }
+  const r = pushRow(t, row, dirty, extra);
   if (!opts.noSave) await save(dirty);
   return { row: r, dirty };
 }
 export async function update(t, id, body) {
   const row = S.data[t].find((r) => r.id === Number(id)); if (!row) throw new Error('இல்லை');
-  const before = blobName(t, row); const oldArea = row.area; Object.assign(row, clean(t, body, true));
-  const extra = [];
+  const before = blobName(t, row); const oldArea = row.area; const extra = [];
+  const adjA = t === 'txns' && row.bal_adj ? S.data.assets.find((x) => x.id === row.bal_adj) : null; const sign = (r) => (r.kind === 'in' ? 1 : -1) * r.amount;
+  if (adjA) adjA.value -= sign(row);
+  Object.assign(row, clean(t, body, true));
+  if (adjA) { adjA.value = Math.round((adjA.value + sign(row)) * 100) / 100; extra.push('assets'); }
   if (t === 'txns') { row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); if (body.area && body.area !== oldArea && learnArea(row.note, body.area)) extra.push('meta'); }
   await save([before, blobName(t, row), ...extra]);
 }
@@ -181,6 +189,7 @@ export async function remove(t, id) {
   const i = S.data[t].findIndex((r) => r.id === Number(id)); if (i < 0) return;
   const row = S.data[t][i]; const dirty = [blobName(t, row)];
   if (t === 'stock_moves') { const item = S.data.items.find((x) => x.id === row.item_id); if (item) { item.qty -= row.kind === 'sell' ? -row.qty : row.qty; dirty.push('items'); } }
+  if (t === 'txns' && row.bal_adj) { const a = S.data.assets.find((x) => x.id === row.bal_adj); if (a) { a.value = Math.round((a.value - (row.kind === 'in' ? row.amount : -row.amount)) * 100) / 100; dirty.push('assets'); } }
   if (t === 'items') { const ms = S.data.stock_moves.filter((m) => m.item_id === row.id); for (const m of ms) dirty.push(blobName('stock_moves', m)); S.data.stock_moves = S.data.stock_moves.filter((m) => m.item_id !== row.id); }
   S.data[t].splice(i, 1); await save(dirty);
 }
@@ -266,17 +275,38 @@ export async function processInbox() {
 export function viewData() { return { ...S.data, fxRows: S.fxRows, rate_target: S.rateTarget }; }
 
 // ---------- statement import (dedupe against existing entries) ----------
-export async function importTxns(txns) {
-  const seen = new Set(S.data.txns.map((t) => `${t.date}|${Math.round(t.amount * 100)}|${t.kind}`));
-  const dirty = []; let added = 0; let dup = 0;
-  for (const t of txns) {
-    const k = `${t.date}|${Math.round(t.amount * 100)}|${t.kind}`;
-    if (seen.has(k)) { dup++; continue; }
-    try { const r = await add('txns', t, { noSave: true, source: 'statement' }); dirty.push(...r.dirty); seen.add(k); added++; } catch { /* skip bad row */ }
+// Statement import + check against entries that came from bank mails / SMS:
+//  same amount + same type (debit/credit) + date within 2 days (+ same account when both known) = SAME transaction → one entry, marked ✅ confirmed
+//  in statement but no mail → added, marked "statement-only";  mail entry in the statement period but missing in statement → marked "not in statement"
+const dayDiff = (a, b) => Math.abs((Date.parse(a) - Date.parse(b)) / 86400000);
+export async function importTxns(txns, { account = 0 } = {}) {
+  const rows = txns.filter((t) => t.date && t.amount > 0);
+  const dirty = []; const rep = { added: 0, dup: 0, matched: 0, onlyStmt: [], onlyMail: [] };
+  if (!rows.length) return rep;
+  const from = rows.reduce((m, t) => (t.date < m ? t.date : m), rows[0].date), to = rows.reduce((m, t) => (t.date > m ? t.date : m), rows[0].date);
+  const accOk = (t) => !account || !t.account || t.account === account;
+  const cents = (n) => Math.round(n * 100);
+  // earlier imports of the same statement: count per key so two genuine ₹100 payments on one day both stay
+  const prev = {}; for (const t of S.data.txns) if (t.source === 'statement' && accOk(t)) { const k = `${t.date}|${cents(t.amount)}|${t.kind}`; prev[k] = (prev[k] || 0) + 1; }
+  const alerts = S.data.txns.filter((t) => (t.source === 'mail' || t.source === 'sms') && accOk(t) && t.date >= addDays(from, -2) && t.date <= addDays(to, 2));
+  const used = new Set();
+  for (const t of rows) {
+    const k = `${t.date}|${cents(t.amount)}|${t.kind}`;
+    if (prev[k] > 0) { prev[k]--; rep.dup++; continue; }
+    const cand = alerts.filter((a) => !used.has(a.id) && a.kind === t.kind && a.currency === t.currency && cents(a.amount) === cents(t.amount) && dayDiff(a.date, t.date) <= 2)
+      .sort((a, b) => (b.account === account) - (a.account === account) || dayDiff(a.date, t.date) - dayDiff(b.date, t.date));
+    if (cand[0]) {
+      const a = cand[0]; used.add(a.id); rep.matched++;
+      a.recon = 'ok'; if (!a.account && account) a.account = account; if (t.note && (!a.note || a.note.length < 4)) a.note = t.note.slice(0, 80);
+      dirty.push(blobName('txns', a)); continue;
+    }
+    try { const r = await add('txns', t, { noSave: true, source: 'statement', extra: { recon: 'stmt_only' } }); dirty.push(...r.dirty); rep.added++; rep.onlyStmt.push(r.row); } catch { /* skip bad row */ }
   }
-  if (dirty.length) await save(dirty);
-  return { added, dup };
+  for (const a of alerts) if (!used.has(a.id) && a.date >= from && a.date <= to && a.recon !== 'ok') { a.recon = 'not_in_stmt'; rep.onlyMail.push(a); dirty.push(blobName('txns', a)); }
+  if (dirty.length) await save([...new Set(dirty)]);
+  return rep;
 }
+function addDays(d, n) { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
 
 // ---------- encrypted backup (file stays encrypted; only your Face ID / password can open it) ----------
 export async function backupJson() {

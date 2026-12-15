@@ -79,6 +79,21 @@ export function netWorth({ assets, debts, items, dues, fx }) {
   return { byArea: Object.fromEntries(Object.entries(byArea).map(([k, v]) => [k, round(v)])), total: round(total), total_qar: round(total / fx) };
 }
 
+
+// Net worth split by currency: what is in Qatar (QAR) and what is in India (INR), each in its own money
+export function currencySplit({ assets, debts, items, dues, txns, fx }, month) {
+  const q = { cash: 0, in: 0, out: 0 }, r = { cash: 0, other: 0, stock: stockValue(items), dues: 0, debts: 0, in: 0, out: 0 };
+  for (const a of assets) {
+    if (a.currency === 'QAR') q.cash += a.value;
+    else if (['savings', 'cash', 'emergency'].includes(a.kind)) r.cash += a.value; else r.other += a.value;
+  }
+  for (const d of dues) if (!d.paid) r.dues += d.kind === 'receivable' ? d.amount : -d.amount;
+  for (const d of debts) r.debts += d.balance;
+  for (const t of txns) if (t.date.slice(0, 7) === month) { const b = t.currency === 'QAR' ? q : r; b[t.kind === 'in' ? 'in' : 'out'] += t.amount; }
+  const r_net = r.cash + r.other + r.stock + r.dues - r.debts;
+  return { qar: { ...q, cash: round(q.cash), net: round(q.cash), in_inr: round(q.cash * fx) }, inr: { ...Object.fromEntries(Object.entries(r).map(([k, v]) => [k, round(v)])), net: round(r_net) } };
+}
+
 // ---------- Feature 2: debt planner ----------
 // Simulates month by month. Freed EMIs roll over into the target debt.
 export function debtPlan(debts, extra = 0, strategy = 'avalanche', startDate = ymd(new Date())) {

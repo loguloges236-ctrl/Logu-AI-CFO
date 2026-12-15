@@ -212,3 +212,9 @@ test('receipt total: skips qty/cash, next-line total, OCR digit slips', async ()
   const r = parseReceipt('Bill\nTotal Items 5\nAmount Payable 2,380');
   assert.equal(r.amount, 2380); assert.ok(!/Total/.test(r.merchant));
 });
+
+test('currency split: QAR on hand vs India net worth', async () => {
+  const { currencySplit } = await import('../public/lib/calc.js');
+  const r = currencySplit({ assets: [{ currency: 'QAR', kind: 'savings', value: 450 }, { currency: 'INR', kind: 'savings', value: 40000 }, { currency: 'INR', kind: 'fd', value: 100000 }], debts: [{ balance: 194000 }], items: [], dues: [], txns: [{ date: '2026-12-10', currency: 'QAR', kind: 'out', amount: 50 }, { date: '2026-12-11', currency: 'INR', kind: 'out', amount: 3000 }], fx: 23 }, '2026-12');
+  assert.equal(r.qar.cash, 450); assert.equal(r.qar.out, 50); assert.equal(r.inr.cash, 40000); assert.equal(r.inr.out, 3000); assert.equal(r.inr.net, -54000);
+});

@@ -18,6 +18,7 @@ export function computeAll(d, t, tIndia = t) {
     today: t, fx, prefs,
     month: C.monthSummary(d.txns, C.monthKey(t)),
     networth: C.netWorth({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, fx }),
+    split: C.currencySplit({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, txns: d.txns, fx }, t.slice(0, 7)),
     plan, debt: C.debtCompare(d.debts, prefs.extra_debt_payment, t), strategy: prefs.debt_strategy,
     stock, stock_value: C.stockValue(d.items),
     dues: { receivable: C.round(d.dues.filter((x) => !x.paid && x.kind === 'receivable').reduce((s, x) => s + x.amount, 0)), payable: C.round(d.dues.filter((x) => !x.paid && x.kind === 'payable').reduce((s, x) => s + x.amount, 0)) },

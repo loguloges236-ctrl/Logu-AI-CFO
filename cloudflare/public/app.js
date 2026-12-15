@@ -148,12 +148,29 @@ async function render() {
 }
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 
+
+// tap on QAR / INR card: this month's entries of that currency with running total + India net worth breakdown
+function curList(cur) {
+  const m = today().slice(0, 7); const tx = St.S.data.txns.filter((t) => t.currency === cur && t.date.slice(0, 7) === m).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
+  const sym = (n) => (cur === 'QAR' ? 'QAR ' : '₹') + fmt(n); let run = 0;
+  const rows = tx.map((t) => { if (t.kind === 'out') run += t.amount; return `<tr><td>${t.date.slice(5)}</td><td>${esc((t.note || t.category || '').slice(0, 28))}</td><td class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${fmt(t.amount)}</td><td class="muted small">${t.kind === 'out' ? sym(run) : ''}</td></tr>`; }).join('');
+  const sp = O.split;
+  const head = cur === 'QAR'
+    ? `<div class="row"><span class="grow">கையில / bank-ல இருப்பு</span><b>${sym(sp.qar.cash)}</b></div><div class="row"><span class="grow">இந்த மாசம் மொத்த செலவு</span><b class="neg">${sym(sp.qar.out)}</b></div><div class="muted small">QAR செலவு போட்டா (chat / photo / form) இருப்புல இருந்து தானா கழியும்.</div>`
+    : `<div class="row"><span class="grow">Bank account-ல (mail Avl Bal / statement)</span><b>${sym(sp.inr.cash)}</b></div><div class="row"><span class="grow">FD / MF / gold / மற்றது</span><b>${sym(sp.inr.other)}</b></div><div class="row"><span class="grow">Business stock</span><b>${sym(sp.inr.stock)}</b></div><div class="row"><span class="grow">வர வேண்டியது − கொடுக்க வேண்டியது</span><b>${sym(sp.inr.dues)}</b></div><div class="row"><span class="grow">கடன்</span><b class="neg">−${sym(sp.inr.debts)}</b></div><div class="row"><span class="grow"><b>India net worth</b></span><b class="${cls(sp.inr.net)}">${sym(sp.inr.net)}</b></div><hr><div class="row"><span class="grow">இந்த மாசம் வந்தது</span><b class="pos">${sym(sp.inr.in)}</b></div><div class="row"><span class="grow">இந்த மாசம் செலவு</span><b class="neg">${sym(sp.inr.out)}</b></div>`;
+  sheet(cur === 'QAR' ? '🇶🇦 QAR — இந்த மாசம்' : '🇮🇳 India ₹ — இந்த மாசம்', `${head}<h3>Entries (${m})</h3>${tx.length ? `<div style="max-height:320px;overflow:auto"><table><tr><th>தேதி</th><th>விவரம்</th><th>தொகை</th><th>செலவு கூட்டல்</th></tr>${rows}</table></div>` : '<div class="muted">இந்த மாசம் entry இல்லை</div>'}`);
+}
+
 // ---------- HOME (Feature 1 + 7) ----------
 async function home() {
   const tx = await list('txns'); const m = O.month; const nw = O.networth;
   const card = (k, l) => `<div class="stat"><div class="l">${l}</div><div class="small pos">+${money(m.areas[k].in)}</div><div class="small neg">-${money(m.areas[k].out)}</div><div class="v ${cls(m.areas[k].net)}">${money(m.areas[k].net)}</div></div>`;
   return `<h2>இன்னைக்கு</h2>${O.alerts.length ? O.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join('') : '<div class="alert green">அவசரமா ஒன்னும் இல்லை Boss ✅</div>'}
-  <div class="card"><div class="muted small">Net worth</div><div class="big ${cls(nw.total)}">${money(nw.total)}</div><div class="muted small">₹${fmt(nw.total)} • QAR ${fmt(nw.total_qar)} • 1 QAR = ₹${O.fx}</div>
+  <div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
+   <div class="card" style="margin:0" ${act(() => curList('QAR'))}><div class="muted small">🇶🇦 கத்தார் (QAR)</div><div class="big">QAR ${fmt(O.split.qar.cash)}</div><div class="muted small">கையில / bank-ல இருப்பு</div><div class="small neg">இந்த மாசம் செலவு QAR ${fmt(O.split.qar.out)}</div><div class="small pos">வந்தது QAR ${fmt(O.split.qar.in)}</div><div class="muted small">👆 tap: QAR செலவு list</div></div>
+   <div class="card" style="margin:0" ${act(() => curList('INR'))}><div class="muted small">🇮🇳 இந்தியா (₹)</div><div class="big ${cls(O.split.inr.net)}">₹${fmt(O.split.inr.net)}</div><div class="muted small">India net worth</div><div class="small">Account-ல ₹${fmt(O.split.inr.cash)}</div><div class="small neg">இந்த மாசம் செலவு ₹${fmt(O.split.inr.out)}</div><div class="small pos">வந்தது ₹${fmt(O.split.inr.in)}</div><div class="muted small">👆 tap: விவரம்</div></div>
+  </div>
+  <div class="card"><div class="muted small">மொத்த Net worth (ரெண்டும் சேர்த்து)</div><div class="big ${cls(nw.total)}">${money(nw.total)}</div><div class="muted small">₹${fmt(nw.total)} • QAR ${fmt(nw.total_qar)} • 1 QAR = ₹${O.fx}</div>
   <div class="grid3" style="margin-top:10px"><div class="stat"><div class="l">Personal</div><div class="v">${money(nw.byArea.personal)}</div></div><div class="stat"><div class="l">Business</div><div class="v">${money(nw.byArea.business)}</div></div><div class="stat"><div class="l">Trading</div><div class="v">${money(nw.byArea.trading)}</div></div></div></div>
   <h2>இந்த மாசம் (${m.month})</h2><div class="grid3">${card('personal', 'Personal')}${card('business', 'Business')}${card('trading', 'Trading')}</div>
   <div class="card" style="margin-top:8px"><div class="row"><span class="grow">வந்தது</span><b class="pos">${money(m.total.in)}</b></div><div class="row"><span class="grow">போனது</span><b class="neg">${money(m.total.out)}</b></div><div class="row"><span class="grow">மிச்சம்</span><b class="${cls(m.total.net)}">${money(m.total.net)}</b></div></div>
@@ -163,7 +180,7 @@ async function home() {
     { k: 'kind', label: 'வகை', type: 'select', opts: [['out', 'செலவு'], ['in', 'வரவு']] }, { k: 'area', label: 'Area', type: 'select', opts: AREA },
     { k: 'amount', label: 'தொகை', type: 'number', req: true }, { k: 'currency', label: 'Currency', type: 'select', opts: ['INR', 'QAR'], val: CUR },
     { k: 'category', label: 'Category', ph: 'food / fuel / rent' }, { k: 'date', label: 'Date', type: 'date' }, { k: 'note', label: 'Note', full: true }], saveTo('txns'))}</details>
-  <h2>சமீபத்திய entries</h2><div class="card">${tx.slice(0, 40).map((t) => `<div class="row"><div class="grow"><div class="t">${esc(t.note || t.category || '-')}</div><div class="muted small">#${t.id} • ${t.date} • ${t.area} • ${t.source}${t.account ? ' • ' + esc((St.S.data.assets.find((a) => a.id === t.account) || {}).name || '') : ''}</div></div><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${t.currency === 'QAR' ? 'QAR ' + fmt(t.amount) : '₹' + fmt(t.amount)}</b><button class="x" ${act(() => editTxn(t.id))}>✏️</button>${del('txns', t.id)}</div>`).join('') || '<div class="muted">இன்னும் entry இல்லை</div>'}</div>`;
+  <h2>சமீபத்திய entries</h2><div class="card">${tx.slice(0, 40).map((t) => `<div class="row"><div class="grow"><div class="t">${esc(t.note || t.category || '-')}</div><div class="muted small">#${t.id} • ${t.date} • ${t.area} • ${t.source}${t.account ? ' • ' + esc((St.S.data.assets.find((a) => a.id === t.account) || {}).name || '') : ''}${t.recon === 'ok' ? ' • ✅ statement-ல உறுதி' : t.recon === 'not_in_stmt' ? ' • <span class="neg">⚠️ statement-ல இல்லை</span>' : t.recon === 'stmt_only' ? ' • 🏦 mail வரல' : ''}</div></div><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${t.currency === 'QAR' ? 'QAR ' + fmt(t.amount) : '₹' + fmt(t.amount)}</b><button class="x" ${act(() => editTxn(t.id))}>✏️</button>${del('txns', t.id)}</div>`).join('') || '<div class="muted">இன்னும் entry இல்லை</div>'}</div>`;
 }
 
 // ---------- PLAN (Feature 2 + 4) ----------
@@ -355,7 +372,14 @@ document.addEventListener('change', async (e) => {
       const tin = pendingStmt.filter((t) => t.kind === 'in').reduce((s, t) => s + t.amount, 0); const tout = pendingStmt.filter((t) => t.kind === 'out').reduce((s, t) => s + t.amount, 0);
       out.innerHTML = `<div class="small" style="margin:8px 0">${pendingStmt.length} transactions • வரவு ${fmt(tin)} • செலவு ${fmt(tout)} (${currency})</div>
         <div style="max-height:260px;overflow:auto"><table><tr><th>Date</th><th>விவரம்</th><th>தொகை</th></tr>${pendingStmt.slice(0, 50).map((t) => `<tr><td>${t.date}</td><td>${esc(t.note.slice(0, 40))}</td><td class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${fmt(t.amount)}</td></tr>`).join('')}</table></div>
-        <button style="width:100%;margin-top:8px" ${act(async () => { const r = await St.importTxns(pendingStmt); pendingStmt = null; toast(`✅ ${r.added} சேர்ந்தது, ${r.dup} ஏற்கனவே இருந்தது`); await refresh(); })}>✅ ${pendingStmt.length} entries import பண்ணு</button>`;
+        <button style="width:100%;margin-top:8px" ${act(async () => {
+          const r = await St.importTxns(pendingStmt, { account: acc }); pendingStmt = null; await refresh();
+          const li = (t) => `<tr><td>${t.date}</td><td>${esc((t.note || '').slice(0, 36))}</td><td class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${fmt(t.amount)}</td></tr>`;
+          sheet('🏦 Statement சரிபார்ப்பு', `<div class="alert green">✅ ${r.matched} entries mail-லயும் statement-லயும் ஒன்னா இருக்கு — ஒரே entry தான் வெச்சிருக்கேன் (✅ உறுதி)</div>
+            ${r.onlyMail.length ? `<div class="alert red" style="margin-top:8px">⚠️ ${r.onlyMail.length} entries mail-ல வந்தது, ஆனா statement-ல இல்லை — சரி பாருங்க (தப்புன்னா முகப்பு-ல ✕)</div><table>${r.onlyMail.map(li).join('')}</table>` : ''}
+            ${r.onlyStmt.length ? `<div class="alert yellow" style="margin-top:8px">🏦 ${r.onlyStmt.length} entries statement-ல மட்டும் இருந்தது (mail வரல) — புதுசா சேர்த்தாச்சு</div><table>${r.onlyStmt.map(li).join('')}</table>` : ''}
+            ${r.dup ? `<div class="muted small" style="margin-top:8px">${r.dup} rows ஏற்கனவே இதே statement-ல இருந்து import ஆனது — மறுபடி சேர்க்கல</div>` : ''}`);
+        })}>✅ ${pendingStmt.length} entries import பண்ணு</button>`;
     } catch (err) { out.innerHTML = `<div class="alert red">❌ ${esc(err.message)}</div>`; }
     e.target.value = '';
   }
