@@ -21,6 +21,10 @@ export function parseBankSms(text) {
   let kind;
   if (io >= 0 && (ii < 0 || io < ii)) kind = 'out'; else if (ii >= 0) kind = 'in'; else return null;
   if (/(will be debited|is due|due on|requested|bill generated|minimum due)/.test(low)) return null; // reminders, not transactions
+  // offers / ads ("pre-approved loan up to Rs.5,00,000 credited instantly") are not transactions
+  const realTxn = /(a\/c|acct|account|card|xx\d{2,}|\*\*\d{2,}|\bupi\b|\bneft\b|\bimps\b|\brtgs\b|\batm\b|\bpos\b|\btxn\b|transaction|ref(erence)? ?(no|number)?)/.test(low);
+  if (!realTxn) return null;
+  if (/(pre-?approved|\boffer\b|eligible|apply now|\bup ?to\b|\bupto\b|instant loan|personal loan of|limit of|avail|click here|\bt&c\b|congratulations|you can get|get up)/.test(low) && !/(has been|was|is) (debited|credited)|debited from|credited to/.test(low)) return null;
   let party = '';
   for (const re of [/\bvpa\s+([A-Za-z0-9@&.\-]{3,40})/i, /\b(?:to|at|towards)\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i, /\binfo[:\-]?\s*([A-Za-z0-9@&.\-\/ ]{3,40})/i, /\bfrom\s+(?!your\b|a\/c\b|ac\b|account\b)([A-Za-z0-9@&.\- ]{3,40})/i]) {
     const pm = re.exec(t); if (pm) { party = pm[1].replace(/\s+(on|ref|avl|avbl|bal|upi|txn|dated?|with|using|card|via|by)\b.*$/i, '').replace(/[.\s]+$/, '').trim(); if (party) break; }

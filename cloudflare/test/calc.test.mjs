@@ -171,3 +171,10 @@ test('amounts without commas (INR 3000.00) and party', () => {
   s = parseBankSms('QAR 1250.75 spent at CARREFOUR CITY CENTER on card ending 9999');
   assert.equal(s.amount, 1250.75); assert.equal(s.party, 'CARREFOUR CITY CENTER');
 });
+
+test('promotional mails are not transactions', () => {
+  assert.equal(parseBankSms('Congratulations! Pre-approved personal loan up to Rs.5,00,000 credited instantly. Apply now'), null);
+  assert.equal(parseBankSms('Get cashback up to Rs.500 on your credit card. T&C apply'), null);
+  assert.ok(parseBankSms('INR 3000.00 was debited from your A/c no. XX4819.'));
+  assert.ok(parseBankSms('Purchase of QAR 45.50 at WOQOD with card ending 1234'));
+});
