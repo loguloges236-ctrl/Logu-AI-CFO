@@ -115,13 +115,17 @@ async function api(req, env, url) {
 
   // Bank SMS from iPhone Shortcuts: key-auth, sealed to inbox immediately, never stored readable
   if (p === '/sms' && m === 'POST') {
-    if (!(await keyOk(env, req.headers.get('X-Logu-Key') || body.key))) return bad('key தப்பு', 401);
-    const text = String(body.text || '').slice(0, 1000); if (!text.trim()) return json({ ok: true, skipped: true });
-    if (/\b(otp|one[- ]time password|verification code)\b[^0-9]{0,30}\d{4,8}\b|\b\d{4,8}\b[^0-9]{0,30}\b(otp|one[- ]time password)\b/i.test(text)) return json({ ok: true, skipped: 'otp' }); // a real OTP code, not a footer like "never share your OTP"
+    // delivery log (no message content) so the owner can see whether Shortcuts / Gmail reached the server
+    const logHit = async (result, len) => { const l = (await getSetting(env, 'sms_log')) || []; l.unshift({ t: nowIso(), r: result, n: len, src: /AppleWebKit|iPhone|Shortcuts|CFNetwork|Darwin/i.test(req.headers.get('User-Agent') || '') ? 'iPhone' : /Google/i.test(req.headers.get('User-Agent') || '') ? 'Gmail' : 'other' }); await setSetting(env, 'sms_log', l.slice(0, 15)); };
+    if (!(await keyOk(env, req.headers.get('X-Logu-Key') || body.key))) { await logHit('key தப்பு', 0); return bad('key தப்பு', 401); }
+    const text = String(typeof body.text === 'string' ? body.text : body.text ? JSON.stringify(body.text) : '').slice(0, 1000);
+    if (!text.trim()) { await logHit('காலி text', 0); return json({ ok: true, skipped: true }); }
+    if (/\b(otp|one[- ]time password|verification code)\b[^0-9]{0,30}\d{4,8}\b|\b\d{4,8}\b[^0-9]{0,30}\b(otp|one[- ]time password)\b/i.test(text)) { await logHit('OTP skip', text.length); return json({ ok: true, skipped: 'otp' }); } // a real OTP code, not a footer like "never share your OTP"
     const h = await sha('sms2:' + text); // v2: earlier mis-parsed messages can be re-sent once
-    if (await env.DB.prepare('SELECT 1 FROM seen_hashes WHERE hash=?').bind(h).first()) return json({ ok: true, duplicate: true });
+    if (await env.DB.prepare('SELECT 1 FROM seen_hashes WHERE hash=?').bind(h).first()) { await logHit('duplicate', text.length); return json({ ok: true, duplicate: true }); }
     await env.DB.prepare('INSERT INTO seen_hashes(hash,ts) VALUES(?,?)').bind(h, nowIso()).run();
     await toInbox(env, 'sms', { text, date: today(), area: ['personal', 'business', 'trading'].includes(body.area) ? body.area : 'personal' }, h);
+    await logHit('✅ வந்தது', text.length);
     return json({ ok: true, sealed: true });
   }
 
@@ -214,6 +218,7 @@ async function api(req, env, url) {
   if (p === '/rate_target' && m === 'PUT') { await setSetting(env, 'rate_target', Number(body.rate_target) || 0); return json({ ok: true }); }
   if (p === '/apikey' && m === 'POST') { const k = 'lg_' + randToken(24); await env.DB.prepare('INSERT INTO api_keys(key_hash,label,created) VALUES(?,?,?)').bind(await sha(k), 'iPhone Shortcuts', nowIso()).run(); return json({ key: k }); }
   if (p === '/apikey' && m === 'DELETE') { await env.DB.prepare('DELETE FROM api_keys').run(); return json({ ok: true }); }
+  if (p === '/sms/log') return json((await getSetting(env, 'sms_log')) || []);
   if (p === '/apikey') return json({ count: (await env.DB.prepare('SELECT COUNT(*) n FROM api_keys').first()).n });
   if (p === '/dhan' && m === 'PUT') { if (!body.client_id || !body.token) return bad('client_id, token வேணும்'); await setSetting(env, 'dhan', await sealS(env, { client_id: String(body.client_id), token: String(body.token) })); return json({ ok: true }); }
   if (p === '/dhan' && m === 'DELETE') { await env.DB.prepare("DELETE FROM settings WHERE key='dhan'").run(); return json({ ok: true }); }
