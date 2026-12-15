@@ -1,0 +1,1 @@
+{ "name": "lorav-cfo", "private": true, "type": "module", "scripts": { "test": "node --test test/biz.test.mjs" } }
