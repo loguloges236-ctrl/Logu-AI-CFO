@@ -85,13 +85,17 @@ async function syncDhan(env) {
 
 // ---------- push ----------
 async function vapid(env) { let v = await getSetting(env, 'vapid'); if (!v) { v = await makeVapidKeys(); await setSetting(env, 'vapid', v); } return v; }
-async function pushAll(env, data) {
+async function pushAll(env, data, diag = null) {
   const subs = await all(env, 'SELECT * FROM push_subs'); if (!subs.length) return 0;
   const v = await vapid(env); let ok = 0;
-  for (const s of subs) { try { const st = await sendPush(s, data, v); if (st === 404 || st === 410) await env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(s.endpoint).run(); else if (st < 300) ok++; } catch (e) { console.log('push fail', e.message); } }
+  // Apple push rejects a fake "mailto:…@….local" subject (BadJwtToken), so use this app's own https address
+  const subject = (await getSetting(env, 'origin')) || 'https://logu-ai-cfo.workers.dev';
+  for (const s of subs) {
+    try { const st = await sendPush(s, data, v, subject); if (diag) diag.push(st); if (st === 404 || st === 410) await env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(s.endpoint).run(); else if (st < 300) ok++; }
+    catch (e) { if (diag) diag.push('err ' + e.message); console.log('push fail', e.message); }
+  }
   return ok;
 }
-// timed notes (daily summary): at = 'YYYY-MM-DD@HH' (Qatar). Only the newest due one is sent; older missed ones are dropped.
 async function sendTimedNotes(env) {
   const now = new Date(Date.now() + 3 * 3600000); const key = now.toISOString().slice(0, 10) + '@' + String(now.getUTCHours()).padStart(2, '0');
   const due = await all(env, "SELECT * FROM notes WHERE at LIKE '%@%' AND at<=? ORDER BY at DESC", key);
@@ -189,6 +193,7 @@ async function api(req, env, url) {
   }
 
   if (!(await authed(env, req))) return bad('Login பண்ணுங்க', 401);
+  if ((await getSetting(env, 'origin')) !== url.origin) await setSetting(env, 'origin', url.origin);
   if (m !== 'GET' && req.headers.get('X-Logu') !== '1') return bad('CSRF', 403);
 
   if (p === '/auth/logout' && m === 'POST') { const t = cookie(req, 'logu_s'); if (t) await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(t)).run(); return json({ ok: true }, 200, { 'Set-Cookie': 'logu_s=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0' }); }
@@ -253,7 +258,7 @@ async function api(req, env, url) {
     await env.DB.prepare('INSERT INTO push_subs(endpoint,p256dh,auth,created) VALUES(?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET p256dh=excluded.p256dh, auth=excluded.auth').bind(s.endpoint, s.keys.p256dh, s.keys.auth, nowIso()).run();
     return json({ ok: true });
   }
-  if (p === '/push/test' && m === 'POST') return json({ sent: await pushAll(env, body.enc ? { enc: String(body.enc), title: 'Logu CFO', body: 'Test' } : { title: 'Logu CFO ✅', body: 'Notification வேலை செய்யுது Boss!' }) });
+  if (p === '/push/test' && m === 'POST') { const diag = []; const sent = await pushAll(env, body.enc ? { enc: String(body.enc), title: 'Logu CFO', body: 'Test' } : { title: 'Logu CFO ✅', body: 'Notification வேலை செய்யுது Boss!' }, diag); const subs = (await env.DB.prepare('SELECT COUNT(*) n FROM push_subs').first()).n; return json({ sent, subs, diag }); }
   return bad('Not found', 404);
 }
 
