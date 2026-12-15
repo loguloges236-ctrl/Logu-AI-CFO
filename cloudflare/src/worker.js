@@ -14,6 +14,7 @@ const randToken = (n = 32) => b64u(rand(n));
 const SEC = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' };
 const json = (d, status = 200, extra = {}) => new Response(JSON.stringify(d), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...SEC, ...extra } });
 const bad = (msg, status = 400) => json({ error: msg }, status);
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type, X-Logu-Key', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const eq = (a, b) => { a = String(a); b = String(b); if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; };
 const VAULT_NAME = /^[a-z_]{2,20}(:\d{4})?$/;
 const MAX_BLOB = 900000;
@@ -121,6 +122,15 @@ async function api(req, env, url) {
   const ip = req.headers.get('CF-Connecting-IP') || 'x';
 
   // Bank SMS from iPhone Shortcuts: key-auth, sealed to inbox immediately, never stored readable
+  // Lorav CFO daily business summary → sealed straight into the owner's inbox (same key as Shortcuts)
+  if (p === '/biz' && m === 'POST') {
+    if (!(await keyOk(env, req.headers.get('X-Logu-Key')))) return json({ error: 'key தப்பு' }, 401, CORS);
+    const n = (k) => (Number.isFinite(Number(body[k])) ? Math.round(Number(body[k]) * 100) / 100 : 0);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(body.date || '') ? body.date : today();
+    const sum = { date, sales_today: n('sales_today'), coll_today: n('coll_today'), profit_today: n('profit_today'), month_sales: n('month_sales'), month_profit: n('month_profit'), cash: n('cash'), bank: n('bank'), stock_value: n('stock_value'), receivable: n('receivable'), payable: n('payable') };
+    await toInbox(env, 'lorav', sum);
+    return json({ ok: true }, 200, CORS);
+  }
   if (p === '/sms' && m === 'POST') {
     // delivery log (no message content) so the owner can see whether Shortcuts / Gmail reached the server
     const logHit = async (result, len) => { const l = (await getSetting(env, 'sms_log')) || []; l.unshift({ t: nowIso(), r: result, n: len, src: /AppleWebKit|iPhone|Shortcuts|CFNetwork|Darwin/i.test(req.headers.get('User-Agent') || '') ? 'iPhone' : /Google/i.test(req.headers.get('User-Agent') || '') ? 'Gmail' : 'other' }); await setSetting(env, 'sms_log', l.slice(0, 15)); };
@@ -250,6 +260,7 @@ async function api(req, env, url) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname === '/api/biz' && req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (url.pathname.startsWith('/api/')) {
       try { await ensureSchema(env); return await api(req, env, url); } catch (e) { console.log('api error', e.stack || e.message); return bad('Server error: ' + e.message, 500); }
     }

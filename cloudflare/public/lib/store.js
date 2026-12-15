@@ -256,6 +256,16 @@ export async function processInbox() {
           S.data.meta.review = [{ id: Date.now() + Math.random(), key, key2: tkey, date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
           dirty.push('meta'); n++;
         }
+      } else if (it.kind === 'lorav') {
+        // Lorav business summary: keep the latest, and show the business value as one asset (cash + bank + stock + receivable − payable)
+        if (!S.data.meta.lorav || v.date >= S.data.meta.lorav.date) {
+          S.data.meta.lorav = v; dirty.push('meta');
+          const val = Math.round((v.cash + v.bank + v.stock_value + v.receivable - v.payable) * 100) / 100;
+          const a = S.data.assets.find((x) => x.name === 'Lorav business');
+          if (a) a.value = val; else pushRow('assets', { name: 'Lorav business', area: 'business', kind: 'other', value: val, currency: 'INR', note: 'auto from Lorav CFO' }, dirty);
+          dirty.push('assets');
+        }
+        n++;
       } else if (it.kind === 'dhan') {
         for (const p of v.positions) {
           const ex = S.data.trades.find((t) => t.ext_id === p.ext_id);
