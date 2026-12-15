@@ -67,10 +67,12 @@ export async function setupAdmin({ name, login, password, setupCode, business, u
   if (usePasskey) { const pk = await createPasskey('iPhone Face ID'); const s = await Z.splitSecret(pk.secret); body.passkey = { cred_id: pk.cred_id, auth: s.auth, wrapped: await Z.sealBytes(s.wrap, uk) }; }
   const r = await api('/auth/setup', { method: 'POST', body });
   S.me = r.me; S.db = emptyDb(); S.since = 0;
+  S.priv = await Z.openJson(await privKey(uk), bundle.priv_enc); await saveNotifyKey(S.priv).catch(() => {});
 }
 async function finishLogin(r, uk) {
   const priv = await Z.openJson(await privKey(uk), r.priv_enc);
   await useGrant(priv, r.grant); S.priv = priv; S.me = r.me;
+  if (r.me.roles.includes('admin')) await saveNotifyKey(priv).catch(() => {});
   await loadAll();
 }
 export async function loginPassword(login, password) {
@@ -128,11 +130,14 @@ async function applyRows(rows) {
   for (const row of rows) if (row.upd > S.since) S.since = row.upd;
 }
 export async function loadAll() {
+  // always start fresh from the server (roles / keys may have changed); the encrypted cache is only for offline use
   S.db = emptyDb(); S.since = 0;
-  const cached = await idbAll('rows'); await applyRows(cached.map(([, v]) => v).sort((a, b) => a.upd - b.upd));
   S.outbox = ((await idbAll('kv')).find(([k]) => k === 'outbox') || [])[1] || [];
-  await sync();
+  try { await flushOutbox(); const rows = []; let more = true; while (more) { const part = await api('/recs?since=' + (rows.length ? rows[rows.length - 1].upd : 0)); rows.push(...part); more = part.length >= 2000; }
+    await idbClearRows(); await idbPut('rows', rows.filter((r) => !r.del).map((r) => [r.id, r])); await applyRows(rows); S.online = true;
+  } catch (e) { if (e.status === 401) throw e; S.online = false; const cached = await idbAll('rows'); await applyRows(cached.map(([, v]) => v).sort((a, b) => a.upd - b.upd)); }
 }
+async function idbClearRows() { const db = await idb(); await new Promise((res) => { const tx = db.transaction('rows', 'readwrite'); tx.objectStore('rows').clear(); tx.oncomplete = res; tx.onerror = res; }); }
 export async function sync() {
   try {
     await flushOutbox();
@@ -155,6 +160,14 @@ export async function save(kind, obj) {
   if (!cur) clean.created_by = S.me.name; clean.updated_by = S.me.name;
   const rec = { id, kind, ver: cur ? cur._ver : 0, blob: await Z.sealJson(key, clean) };
   return pushRecs([rec], [{ kind, id, obj: { ...clean, id, _ver: rec.ver, _by: S.me.id, _local: true } }]);
+}
+export async function saveMany(kind, objs) {
+  const { cls } = KINDS[kind]; const key = S.keys[cls]; if (!key) throw new Error('இதுக்கு உங்களுக்கு access இல்லை');
+  for (let i = 0; i < objs.length; i += 100) {
+    const part = objs.slice(i, i + 100); const recs = []; const locals = [];
+    for (const o of part) { const id = o.id || newId(); const clean = Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_') && k !== 'id')); clean.created_by = S.me.name; recs.push({ id, kind, ver: 0, blob: await Z.sealJson(key, clean) }); locals.push({ kind, id, obj: { ...clean, id, _ver: 0 } }); }
+    await pushRecs(recs, locals);
+  }
 }
 export async function remove(kind, id) {
   const cur = S.db[kind].find((x) => x.id === id); if (!cur) return { ok: true };
@@ -197,7 +210,22 @@ export async function nextNo(code, prefix) {
 export const listUsers = () => api('/users');
 export async function approveUser(u, roles) { await api('/users/approve', { method: 'POST', body: { id: u.id, roles, grant: await makeGrant(u.request.pub_jwk, roles) } }); }
 export const rejectUser = (u) => api('/users/reject', { method: 'POST', body: { id: u.id } });
+export async function setRoles(u, roles) { await api('/users/update', { method: 'POST', body: { id: u.id, roles, grant: await makeGrant(u.pub_jwk, roles) } }); }
 export const blockUser = (u) => api('/users/update', { method: 'POST', body: { id: u.id, status: 'blocked' } });
 export const listApprovals = () => api('/approvals');
 export async function openApproval(a) { if (!a.blob) return null; const key = S.keys[a.cls]; try { return await Z.openJson(key, a.blob); } catch { return null; } }
 export async function decide(id, ok) { await api('/approvals/decide', { method: 'POST', body: { id, ok } }); await sync(); }
+
+// ---------- encrypted notifications to the admin(s) ----------
+// the admin's private key is kept on the admin phone as a non-extractable key so the service worker can open alerts
+async function saveNotifyKey(privJwk) {
+  const k = await crypto.subtle.importKey('jwk', privJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+  await idbPut('kv', [['npriv', k]]);
+}
+let adminKeys = null;
+async function sealForAdmins(obj) {
+  if (!adminKeys) adminKeys = await api('/admins/keys');
+  return Promise.all(adminKeys.map(async (a) => ({ user_id: a.id, blob: await Z.eciesSeal(a.pub_jwk, obj) })));
+}
+export async function putSummary(at, note) { return api('/notes', { method: 'PUT', body: { at, blobs: await sealForAdmins(note) } }); }
+export async function sendAlert(note) { try { return await api('/alert', { method: 'POST', body: { blobs: await sealForAdmins(note) } }); } catch { return null; } }

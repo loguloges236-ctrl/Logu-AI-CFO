@@ -142,3 +142,127 @@ export function dashboard(db, costs, { t = today(), fin = false, mode = 'margin'
   }
   return d;
 }
+
+// ---------- suppliers ----------
+export function supplierBalances(db) {
+  const bal = {}; for (const s of db.supplier) bal[s.id] = Number(s.opening) || 0;
+  for (const p of db.purchase) if (p.supplier) bal[p.supplier] = (bal[p.supplier] || 0) + (Number(p.total) || 0) - (Number(p.paid) || 0);
+  for (const p of db.suppay) if (p.supplier) bal[p.supplier] = (bal[p.supplier] || 0) - (Number(p.amount) || 0);
+  return bal;
+}
+// ---------- cash & bank: every rupee in / out by account ----------
+export const acctOf = (mode, s = {}) => (mode === 'cash' ? 'cash' : s.default_bank || 'bank');
+export function cashBook(db, s = {}, { upto = '9999-12-31' } = {}) {
+  const banks = [{ id: 'cash', name: 'Cash (கையில)' }, ...((s.banks && s.banks.length) ? s.banks : [{ id: 'bank', name: 'Bank' }])];
+  const bal = Object.fromEntries(banks.map((b) => [b.id, Number((s.opening || {})[b.id]) || 0]));
+  const rows = [];
+  const add = (date, acct, amt, what, ref) => { if (!date || date > upto || !amt) return; const a = bal[acct] === undefined ? (banks.find((b) => b.id !== 'cash') || {}).id || 'bank' : acct; bal[a] = (bal[a] || 0) + amt; rows.push({ date, acct: a, amt: r2(amt), what, ref }); };
+  for (const p of db.payment) if (p.dir !== 'out' && p.mode !== 'credit') add(p.date, p.acct || acctOf(p.mode, s), Number(p.amount), `Payment ${p.no || ''}`, p.id);
+  for (const x of db.expense) add(x.date, x.acct || acctOf(x.mode, s), -Number(x.amount), `Expense ${x.cat || ''}`, x.id);
+  for (const x of db.suppay) add(x.date, x.acct || acctOf(x.mode, s), -Number(x.amount), `Supplier ${x.sup_name || ''}`, x.id);
+  for (const x of db.purchase) if (Number(x.paid)) add(x.date, x.acct || acctOf(x.mode || 'cash', s), -Number(x.paid), `Purchase ${x.bill_no || ''}`, x.id);
+  for (const x of db.staffpay) add(x.date, x.acct || acctOf(x.mode, s), -Number(x.amount), `${x.kind === 'advance' ? 'Advance' : 'Salary'} ${x.name || ''}`, x.id);
+  for (const t of db.transfer) { add(t.date, t.from, -Number(t.amount), t.note || 'Transfer', t.id); add(t.date, t.to, Number(t.amount), t.note || 'Transfer', t.id); }
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  return { banks, bal: Object.fromEntries(Object.entries(bal).map(([k, v]) => [k, r2(v)])), rows };
+}
+// cash expected on a day = cash balance up to that day
+export const expectedCash = (db, s, date) => cashBook(db, s, { upto: date }).bal.cash || 0;
+
+// ---------- GST ----------
+const pos2 = (gstinOrCode, fallback) => String(gstinOrCode || fallback || '').slice(0, 2);
+const ddmmyyyy = (d) => d.split('-').reverse().join('-');
+export function gstr1(db, s, ym) {
+  const inMonth = (b) => b.date.slice(0, 7) === ym; const custs = Object.fromEntries(db.customer.map((c) => [c.id, c]));
+  const out = { gstin: s.gstin || '', fp: ym.slice(5, 7) + ym.slice(0, 4), b2b: [], b2cs: [], cdnr: [], hsn: { data: [] } };
+  const b2b = {}; const b2cs = {}; const hsn = {};
+  for (const b of db.bill.filter((x) => inMonth(x) && ['invoice', 'return'].includes(x.type))) {
+    const c = custs[b.cust] || {}; const pos = pos2(c.gstin || c.state_code, s.state_code); const items = {};
+    for (const l of b.lines || []) {
+      const lc = lineCalc(l, b.inter, b.inclusive); const rt = Number(l.gst) || 0; const sg = b.type === 'return' ? -1 : 1;
+      items[rt] = items[rt] || { rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+      items[rt].txval += lc.taxable; items[rt].iamt += lc.igst; items[rt].camt += lc.cgst; items[rt].samt += lc.sgst;
+      const h = l.hsn || 'NA'; hsn[h + '|' + rt] = hsn[h + '|' + rt] || { hsn_sc: h, desc: l.name, uqc: 'NOS', qty: 0, rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 };
+      const H = hsn[h + '|' + rt]; H.qty += sg * l.qty; H.txval += sg * lc.taxable; H.iamt += sg * lc.igst; H.camt += sg * lc.cgst; H.samt += sg * lc.sgst;
+    }
+    const itms = Object.values(items).map((x, i) => ({ num: i + 1, itm_det: Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'rt' ? v : r2(v)])) }));
+    if (b.type === 'return') { if (c.gstin) out.cdnr.push({ ctin: c.gstin, nt: [{ ntty: 'C', nt_num: b.no, nt_dt: ddmmyyyy(b.date), val: b.total, pos, rchrg: 'N', inv_typ: 'R', itms }] }); continue; }
+    if (c.gstin) { (b2b[c.gstin] = b2b[c.gstin] || []).push({ inum: b.no, idt: ddmmyyyy(b.date), val: b.total, pos, rchrg: 'N', inv_typ: 'R', itms }); }
+    else for (const x of Object.values(items)) { const k = pos + '|' + x.rt; b2cs[k] = b2cs[k] || { sply_ty: pos === pos2(s.state_code, '33') ? 'INTRA' : 'INTER', pos, typ: 'OE', rt: x.rt, txval: 0, iamt: 0, camt: 0, samt: 0, csamt: 0 }; for (const f of ['txval', 'iamt', 'camt', 'samt']) b2cs[k][f] += x[f]; }
+  }
+  out.b2b = Object.entries(b2b).map(([ctin, inv]) => ({ ctin, inv }));
+  out.b2cs = Object.values(b2cs).map((x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, typeof v === 'number' && k !== 'rt' ? r2(v) : v])));
+  out.hsn.data = Object.values(hsn).map((x, i) => ({ num: i + 1, ...Object.fromEntries(Object.entries(x).map(([k, v]) => [k, typeof v === 'number' && k !== 'rt' ? r2(v) : v])), val: r2(x.txval + x.iamt + x.camt + x.samt) }));
+  return out;
+}
+export function gstr3b(db, s, ym) {
+  const inM = (d) => d.slice(0, 7) === ym; const o = { txval: 0, iamt: 0, camt: 0, samt: 0 }; const itc = { iamt: 0, camt: 0, samt: 0 };
+  for (const b of db.bill.filter((x) => inM(x.date) && ['invoice', 'return'].includes(x.type))) { const sg = b.type === 'return' ? -1 : 1; o.txval += sg * b.taxable; o.iamt += sg * (b.igst || 0); o.camt += sg * (b.cgst || 0); o.samt += sg * (b.sgst || 0); }
+  for (const p of db.purchase.filter((x) => inM(x.date) && x.itc !== false)) { const t = Number(p.tax) || 0; if (p.inter) itc.iamt += t; else { itc.camt += t / 2; itc.samt += t / 2; } }
+  for (const e of db.expense.filter((x) => inM(x.date) && Number(x.gst))) { itc.camt += Number(e.gst) / 2; itc.samt += Number(e.gst) / 2; }
+  // set off: IGST credit first against IGST, then CGST, then SGST (simplified)
+  let ig = itc.iamt; const pay = { iamt: o.iamt, camt: o.camt, samt: o.samt };
+  for (const k of ['iamt', 'camt', 'samt']) { const u = Math.min(ig, pay[k]); pay[k] -= u; ig -= u; }
+  pay.camt = Math.max(0, pay.camt - itc.camt); pay.samt = Math.max(0, pay.samt - itc.samt);
+  const R = (x) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, r2(v)]));
+  return { outward: R(o), itc: R(itc), payable: R(pay), total_payable: r2(pay.iamt + pay.camt + pay.samt), carry_igst: r2(ig) };
+}
+const normNo = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^0+/, '');
+// GSTR-2B (portal JSON) vs our purchase bills: supplier GSTIN + bill number (+ amount)
+export function match2b(db, json) {
+  const b2b = json?.data?.docdata?.b2b || json?.docdata?.b2b || json?.b2b || [];
+  const sup = Object.fromEntries(db.supplier.map((x) => [x.id, x]));
+  const ours = db.purchase.map((p) => ({ p, gstin: (sup[p.supplier]?.gstin || '').toUpperCase(), no: normNo(p.bill_no), val: Number(p.total) || 0 }));
+  const used = new Set(); const matched = []; const onlyPortal = []; const mismatch = [];
+  for (const s of b2b) for (const inv of s.inv || []) {
+    const val = Number(inv.val) || 0; const no = normNo(inv.inum);
+    const hit = ours.find((o) => !used.has(o.p.id) && o.gstin === String(s.ctin).toUpperCase() && o.no === no);
+    if (hit) { used.add(hit.p.id); (Math.abs(hit.val - val) <= 2 ? matched : mismatch).push({ supplier: s.trdnm || s.ctin, no: inv.inum, portal: val, books: hit.val }); }
+    else onlyPortal.push({ supplier: s.trdnm || s.ctin, gstin: s.ctin, no: inv.inum, date: inv.dt, val });
+  }
+  const onlyBooks = ours.filter((o) => !used.has(o.p.id) && o.p.itc !== false).map((o) => ({ supplier: o.p.sup_name, gstin: o.gstin, no: o.p.bill_no, date: o.p.date, val: o.val }));
+  return { matched, mismatch, onlyPortal, onlyBooks };
+}
+
+// ---------- daily summary text (Tamil) ----------
+export function dailySummary(db, costs, { t = today(), fin = false, mode = 'margin', s = {}, hhmm = '' } = {}) {
+  const d = dashboard(db, costs, { t, fin, mode }); const stock = stockOf(db); const out = [];
+  out.push(`🧾 Sale ₹${fmt(d.today_sales)} (${d.today_bills} bill) • 💰 Collection ₹${fmt(d.today_coll)}`);
+  if (fin) { const exp = db.expense.filter((x) => x.date === t).reduce((a, x) => a + Number(x.amount), 0); out.push(`📈 Profit ₹${fmt(d.today_profit)}${exp ? ` • Expense ₹${fmt(exp)}` : ''} • மாசம் ₹${fmt(d.month_profit)} (${d.month_pct}%)`); const cb = cashBook(db, s); out.push(`🏦 Cash ₹${fmt(cb.bal.cash || 0)} • Bank ₹${fmt(Object.entries(cb.bal).filter(([k]) => k !== 'cash').reduce((a, [, v]) => a + v, 0))}`); }
+  const byStaff = {}; for (const b of db.bill) if (b.date === t && BILL_TYPES[b.type]?.ledger === 1) byStaff[b.created_by || '?'] = (byStaff[b.created_by || '?'] || 0) + b.total;
+  if (Object.keys(byStaff).length > 1) out.push('👥 ' + Object.entries(byStaff).map(([k, v]) => `${k} ₹${fmt(v)}`).join(' • '));
+  const advice = [];
+  if (d.low.length) advice.push(`📦 Low stock: ${d.low.slice(0, 3).map((i) => `${i.name} (${fmt(stock[i.id] || 0)})`).join(', ')} — order பண்ணுங்க`);
+  // fast movers in the last 7 days with less than a week of stock left
+  const wk = addDaysIso(t, -7); const sold = {}; for (const b of db.bill) if (b.date > wk && BILL_TYPES[b.type]?.stock === -1) for (const l of b.lines || []) sold[l.item] = (sold[l.item] || 0) + Number(l.qty);
+  for (const [id, q] of Object.entries(sold).sort((a, b) => b[1] - a[1]).slice(0, 2)) { const it = db.item.find((i) => i.id === id); if (it && (stock[id] || 0) < q) advice.push(`🔥 ${it.name} நல்லா போகுது (வாரம் ${fmt(q)}) — stock ${fmt(stock[id] || 0)} தான்`); }
+  const bal = customerBalances(db); const old = db.customer.map((c) => ({ c, dues: billDues(db, c.id) })).map((x) => ({ ...x, oldest: x.dues.length ? ageDays(x.dues[0].date, t) : 0 })).filter((x) => x.oldest > (Number(x.c.days) || 30)).sort((a, b) => b.oldest - a.oldest).slice(0, 3);
+  for (const x of old) advice.push(`⏰ ${x.c.name} பாக்கி ₹${fmt(bal[x.c.id] || 0)} — ${x.oldest} நாள் ஆச்சு`);
+  if (fin) {
+    const ym = t.slice(0, 7); const prev = addDaysIso(ym + '-01', -1).slice(0, 7); const day = +t.slice(8, 10);
+    const cat = (m, upto) => db.expense.filter((x) => x.date.slice(0, 7) === m && +x.date.slice(8, 10) <= upto).reduce((a, x) => { a[x.cat] = (a[x.cat] || 0) + Number(x.amount); return a; }, {});
+    const now = cat(ym, day); const before = cat(prev, day);
+    for (const [k, v] of Object.entries(now)) if (v > 1000 && v > (before[k] || 0) * 1.3) advice.push(`📈 ${k} செலவு போன மாசத்தை விட அதிகம் (₹${fmt(v)} / ₹${fmt(before[k] || 0)})`);
+    for (const c of db.cashclose.filter((x) => x.date === t)) { const diff = Number(c.counted) - expectedCash(db, s, t); if (Math.abs(diff) > 1) advice.push(`🔴 Cash closing வித்தியாசம் ₹${fmt(diff)} (${c.created_by || ''})`); }
+    const loss = db.bill.filter((b) => b.date === t && BILL_TYPES[b.type]?.ledger === 1 && billProfit(b, costs, mode).profit < 0); if (loss.length) advice.push(`🔴 நஷ்டத்துல ${loss.length} bill: ${loss.map((b) => b.no).join(', ')}`);
+  }
+  return { title: `📊 ${s.business || 'LORAV'} — ${t}${hhmm ? ` (${hhmm} வரை)` : ''}`, body: [...out, ...advice.slice(0, 5)].join('\n') };
+}
+export const addDaysIso = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
+// ---------- Excel / CSV import: guess columns by header names ----------
+const pick = (h, ...names) => h.findIndex((x) => names.some((n) => n.test(x)));
+export function importRows(rows, what) {
+  let hi = rows.findIndex((r) => (r || []).some((c) => /name|item|product|party|customer|பெயர்/i.test(String(c)))); if (hi < 0) return [];
+  const h = rows[hi].map((c) => String(c || '').trim().toLowerCase()); const num = (v) => Number(String(v ?? '').replace(/[^0-9.\-]/g, '')) || 0;
+  const out = [];
+  if (what === 'item') {
+    const c = { name: pick(h, /^(item|product)?\s*name|^item$|^product$|பெயர்/), hsn: pick(h, /hsn/), gst: pick(h, /gst|tax/), unit: pick(h, /unit|uom/), mrp: pick(h, /mrp/), retail: pick(h, /retail|sale|selling|^rate$|^price$/), dealer: pick(h, /dealer|wholesale/), elec: pick(h, /electrician|contractor/), min: pick(h, /min|reorder/), qty: pick(h, /opening|stock|qty|quantity/), cost: pick(h, /cost|landed|purchase/), cat: pick(h, /categ|type|group/), bc: pick(h, /barcode|code/) };
+    for (const r of rows.slice(hi + 1)) { const name = String(r[c.name] ?? '').trim(); if (!name) continue; out.push({ name, hsn: c.hsn >= 0 ? String(r[c.hsn] ?? '') : '', gst: c.gst >= 0 ? num(r[c.gst]) : 18, unit: c.unit >= 0 ? String(r[c.unit] || 'pcs') : 'pcs', mrp: c.mrp >= 0 ? num(r[c.mrp]) : 0, rate: { retail: c.retail >= 0 ? num(r[c.retail]) : 0, dealer: c.dealer >= 0 ? num(r[c.dealer]) : 0, electrician: c.elec >= 0 ? num(r[c.elec]) : 0 }, min: c.min >= 0 ? num(r[c.min]) : 0, opening: c.qty >= 0 ? num(r[c.qty]) : 0, cost: c.cost >= 0 ? num(r[c.cost]) : 0, cat: c.cat >= 0 ? String(r[c.cat] ?? '') : '', barcode: c.bc >= 0 ? String(r[c.bc] ?? '') : '' }); }
+  } else {
+    const c = { name: pick(h, /name|party|customer|shop|பெயர்/), mobile: pick(h, /mobile|phone|contact/), gstin: pick(h, /gst/), type: pick(h, /type|category/), area: pick(h, /area|route|city|place/), address: pick(h, /address/), limit: pick(h, /limit/), days: pick(h, /days|credit period/), opening: pick(h, /opening|balance|due|outstanding/) };
+    for (const r of rows.slice(hi + 1)) { const name = String(r[c.name] ?? '').trim(); if (!name) continue; const t = String(c.type >= 0 ? r[c.type] : '').toLowerCase(); const gst = c.gstin >= 0 ? String(r[c.gstin] ?? '').toUpperCase().trim() : '';
+      out.push({ name, mobile: c.mobile >= 0 ? String(r[c.mobile] ?? '').replace(/\.0$/, '') : '', gstin: gst, state_code: gst ? gst.slice(0, 2) : '33', type: Object.keys(CUST_TYPES).find((k) => t.includes(k)) || 'dealer', area: c.area >= 0 ? String(r[c.area] ?? '') : '', address: c.address >= 0 ? String(r[c.address] ?? '') : '', limit: c.limit >= 0 ? num(r[c.limit]) : 0, days: c.days >= 0 ? num(r[c.days]) : 0, opening: c.opening >= 0 ? num(r[c.opening]) : 0 }); }
+  }
+  return out;
+}

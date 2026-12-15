@@ -12,13 +12,18 @@ export const KINDS = {
   itemcost: { cls: 'fin', label: 'Landed cost' },
   purchase: { cls: 'fin', label: 'Purchase' },
   expense: { cls: 'fin', label: 'Expense' },
+  suppay: { cls: 'fin', label: 'Supplier payment' },
+  transfer: { cls: 'fin', label: 'Cash / Bank transfer' },
+  cashclose: { cls: 'ops', label: 'Cash closing' },
+  staffpay: { cls: 'fin', label: 'Salary / advance' },
+  finsetting: { cls: 'fin', label: 'Private settings' },
 };
 export const ROLES = {
   admin: { label: 'Admin', ta: 'Main Admin', write: Object.keys(KINDS), fin: true, counters: true },
-  accountant: { label: 'Accountant', ta: 'கணக்கு', write: ['item', 'customer', 'supplier', 'bill', 'payment', 'stockmove', 'itemcost', 'purchase', 'expense'], fin: true, counters: true },
-  billing: { label: 'Billing / Sales', ta: 'Bill போடுறவர்', write: ['customer', 'bill', 'payment'], fin: false, counters: true },
+  accountant: { label: 'Accountant', ta: 'கணக்கு', write: ['item', 'customer', 'supplier', 'bill', 'payment', 'stockmove', 'itemcost', 'purchase', 'expense', 'suppay', 'transfer', 'cashclose', 'staffpay'], fin: true, counters: true },
+  billing: { label: 'Billing / Sales', ta: 'Bill போடுறவர்', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
   stock: { label: 'Stock keeper', ta: 'Stock பார்ப்பவர்', write: ['item', 'stockmove', 'stockcount'], fin: false, counters: false },
-  sales: { label: 'Sales rep / Delivery', ta: 'Field / Delivery', write: ['customer', 'bill', 'payment'], fin: false, counters: true },
+  sales: { label: 'Sales rep / Delivery', ta: 'Field / Delivery', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
 };
 export const isAdmin = (roles) => roles.includes('admin');
 export const canWrite = (roles, kind) => roles.some((r) => ROLES[r]?.write.includes(kind));
@@ -26,7 +31,7 @@ export const canRead = (roles, cls) => cls === 'ops' || roles.some((r) => ROLES[
 export const seesMoney = (roles) => roles.some((r) => ROLES[r]?.fin);              // cost, profit, purchase rates
 export const seesPrices = (roles) => roles.some((r) => r !== 'stock');               // selling rates (stock keeper sees qty only)
 // saved money records changed or removed by staff wait for the admin
-const LOCKED = ['bill', 'payment', 'purchase', 'expense', 'stockmove', 'stockcount', 'itemcost'];
+const LOCKED = ['bill', 'payment', 'purchase', 'expense', 'stockmove', 'stockcount', 'itemcost', 'suppay', 'transfer', 'cashclose', 'staffpay'];
 export function needsApproval(roles, kind, action) {
   if (isAdmin(roles)) return false;
   if (LOCKED.includes(kind)) return true;

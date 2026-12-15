@@ -1,0 +1,35 @@
+# Builds the Lorav Android APK (Trusted Web Activity) — free on public repos.
+# Needs one repository secret: LORAV_KEY_PASS (the APK signing password).
+name: Lorav APK
+on:
+  push:
+    branches: [lorav]
+    paths: ['lorav/android/**', '.github/workflows/lorav-apk.yml']
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: android-actions/setup-android@v3
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - name: Build APK
+        working-directory: lorav/android
+        env:
+          BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.LORAV_KEY_PASS }}
+          BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.LORAV_KEY_PASS }}
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in lorav.jks.enc -out lorav.jks -pass env:BUBBLEWRAP_KEYSTORE_PASSWORD
+          npm i -g @bubblewrap/cli
+          mkdir -p ~/.bubblewrap
+          echo "{\"jdkPath\":\"$JAVA_HOME\",\"androidSdkPath\":\"$ANDROID_HOME\"}" > ~/.bubblewrap/config.json
+          yes | bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json || true
+          yes | bubblewrap build --skipPwaValidation --manifest=./twa-manifest.json
+          rm -f lorav.jks
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lorav-apk
+          path: lorav/android/*.apk

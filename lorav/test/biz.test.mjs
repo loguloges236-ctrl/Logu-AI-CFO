@@ -42,3 +42,36 @@ test('amount in words, fy, roles', () => {
   assert.equal(canRead(['stock'], 'fin'), false); assert.equal(canRead(['accountant'], 'fin'), true);
   assert.equal(needsApproval(['billing'], 'bill', 'edit'), true); assert.equal(needsApproval(['admin'], 'bill', 'delete'), false);
 });
+
+test('cash book, supplier dues, GSTR-1/3B, 2B match', async () => {
+  const db = { item: [], stockmove: [], customer: [{ id: 'c1', gstin: '33AAAAA0000A1Z5' }, { id: 'c2' }], supplier: [{ id: 's1', name: 'Delhi LED', gstin: '07BBBBB1111B1Z1' }],
+    bill: [{ id: 'b1', type: 'invoice', no: 'LRV/26-27/0001', cust: 'c1', date: '2026-12-02', total: 1180, taxable: 1000, cgst: 90, sgst: 90, lines: [{ name: '9W', hsn: '8539', qty: 10, rate: 100, gst: 18 }] },
+      { id: 'b2', type: 'invoice', no: 'LRV/26-27/0002', cust: 'c2', date: '2026-12-03', total: 590, taxable: 500, cgst: 45, sgst: 45, lines: [{ name: '9W', hsn: '8539', qty: 5, rate: 100, gst: 18 }] }],
+    payment: [{ id: 'p1', cust: 'c1', amount: 1180, mode: 'cash', date: '2026-12-02' }, { id: 'p2', cust: 'c2', amount: 590, mode: 'upi', date: '2026-12-03' }],
+    expense: [{ id: 'e1', amount: 200, mode: 'cash', date: '2026-12-02', gst: 18 }], purchase: [{ id: 'u1', supplier: 's1', sup_name: 'Delhi LED', bill_no: 'DL-045', date: '2026-12-01', total: 7080, tax: 1080, inter: true, paid: 0, itc: true }],
+    suppay: [{ id: 'sp1', supplier: 's1', amount: 3000, mode: 'upi', date: '2026-12-04' }], transfer: [{ id: 't1', from: 'cash', to: 'bank', amount: 500, date: '2026-12-03' }], staffpay: [] };
+  const cb = B.cashBook(db, { opening: { cash: 100 } }); assert.equal(cb.bal.cash, 580); assert.equal(cb.bal.bank, -1910);
+  assert.equal(B.expectedCash(db, { opening: { cash: 100 } }, '2026-12-02'), 1080);
+  assert.equal(B.supplierBalances(db).s1, 4080);
+  const g1 = B.gstr1(db, { gstin: '33LORAV', state_code: '33' }, '2026-12');
+  assert.equal(g1.b2b[0].inv[0].itms[0].itm_det.txval, 1000); assert.equal(g1.b2cs[0].txval, 500); assert.equal(g1.hsn.data[0].qty, 15); assert.equal(g1.fp, '122026');
+  const g3 = B.gstr3b(db, {}, '2026-12'); assert.equal(g3.outward.camt, 135); assert.equal(g3.itc.iamt, 1080); assert.equal(g3.total_payable, 0); assert.equal(g3.carry_igst, 810);
+  const m = B.match2b(db, { data: { docdata: { b2b: [{ ctin: '07BBBBB1111B1Z1', trdnm: 'Delhi LED', inv: [{ inum: 'DL/045', val: 7080 }, { inum: 'DL-046', val: 500 }] }] } } });
+  assert.equal(m.matched.length, 1); assert.equal(m.onlyPortal.length, 1); assert.equal(m.onlyBooks.length, 0);
+});
+
+test('daily summary text with advice', () => {
+  const t = '2026-12-15';
+  const db = { item: [{ id: 'a', name: '9W', opening: 30, min: 20 }], stockmove: [], customer: [{ id: 'c', name: 'Abinaya', days: 30 }], supplier: [], purchase: [], suppay: [], transfer: [], staffpay: [], cashclose: [{ date: t, counted: 900, created_by: 'Ramesh' }],
+    bill: [{ id: 'b0', type: 'invoice', no: 'OLD', cust: 'c', date: '2026-10-01', total: 5000, lines: [] }, { id: 'b1', type: 'invoice', no: 'N1', cust: 'c', date: t, total: 1180, taxable: 1000, created_by: 'Ramesh', lines: [{ item: 'a', name: '9W', qty: 10, rate: 50, gst: 18 }] }],
+    payment: [{ cust: 'c', amount: 1000, mode: 'cash', date: t }], expense: [] };
+  const s = B.dailySummary(db, { a: 65 }, { t, fin: true, s: { opening: { cash: 0 } } });
+  assert.ok(/Sale ₹1,180/.test(s.body)); assert.ok(/Low stock: 9W \(20\)/.test(s.body)); assert.ok(/Abinaya பாக்கி/.test(s.body)); assert.ok(/Cash closing வித்தியாசம் ₹-100/.test(s.body)); assert.ok(/நஷ்டத்துல 1 bill/.test(s.body));
+});
+
+test('excel import guesses columns', () => {
+  const items = B.importRows([['LORAV PRICE LIST'], ['Item Name', 'HSN', 'GST %', 'MRP', 'Dealer Rate', 'Retail', 'Stock'], ['9W LED Bulb', '8539', '18', '120', '80', '90', '100'], ['', '', '']], 'item');
+  assert.equal(items.length, 1); assert.equal(items[0].rate.dealer, 80); assert.equal(items[0].rate.retail, 90); assert.equal(items[0].opening, 100); assert.equal(items[0].gst, 18);
+  const cs = B.importRows([['Customer', 'Mobile', 'GSTIN', 'Type', 'Balance'], ['Abinaya Traders', 9000000001, '33abc', 'Retail', '4730']], 'customer');
+  assert.equal(cs[0].type, 'retail'); assert.equal(cs[0].opening, 4730); assert.equal(cs[0].mobile, '9000000001'); assert.equal(cs[0].state_code, '33');
+});

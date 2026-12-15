@@ -168,7 +168,7 @@ async function api(req, env, url) {
   if (p === '/users' && m === 'GET') {
     if (!admin) return bad('Admin மட்டும்', 403);
     const rows = await all(env, 'SELECT id, login, name, roles, status, pending, pub_jwk, created, approved, last_login FROM users ORDER BY status, id');
-    return json(rows.map((u) => { const pd = u.pending ? JSON.parse(u.pending) : null; return { id: u.id, login: u.login, name: u.name, roles: JSON.parse(u.roles || '[]'), status: u.status, created: u.created, approved: u.approved, last_login: u.last_login, request: pd ? { name: pd.name, ts: pd.ts, pub_jwk: pd.pub_jwk } : null }; }));
+    return json(rows.map((u) => { const pd = u.pending ? JSON.parse(u.pending) : null; return { id: u.id, login: u.login, name: u.name, roles: JSON.parse(u.roles || '[]'), status: u.status, pub_jwk: u.pub_jwk ? JSON.parse(u.pub_jwk) : null, created: u.created, approved: u.approved, last_login: u.last_login, request: pd ? { name: pd.name, ts: pd.ts, pub_jwk: pd.pub_jwk } : null }; }));
   }
   if (p === '/users/approve' && m === 'POST') {
     if (!admin) return bad('Admin மட்டும்', 403);
@@ -196,6 +196,7 @@ async function api(req, env, url) {
     else if (Array.isArray(body.roles)) {
       const rs = body.roles.filter((r) => r !== 'admin' && ROLES[r]); if (!rs.length || !String(body.grant || '').startsWith('{')) return bad('Role / key இல்லை');
       await env.DB.prepare("UPDATE users SET roles=?, grant_blob=?, status='active' WHERE id=?").bind(JSON.stringify(rs), String(body.grant), u.id).run();
+      await env.DB.prepare('DELETE FROM sessions WHERE user_id=?').bind(u.id).run(); // log in again with the new keys
     }
     await audit(env, req, me.id, body.status === 'blocked' ? 'block' : 'roles', 'user', u.login);
     return json({ ok: true });
@@ -266,6 +267,28 @@ async function api(req, env, url) {
     return json({ n: r.n });
   }
 
+  // ---------- encrypted alerts / daily summary for the admins (sealed on the phone to each admin's key) ----------
+  if (p === '/admins/keys') return json((await all(env, "SELECT id, pub_jwk FROM users WHERE status='active' AND roles LIKE '%\"admin\"%'")).map((u) => ({ id: u.id, pub_jwk: JSON.parse(u.pub_jwk) })));
+  const okBlobs = (b) => Array.isArray(b) && b.length <= 5 && b.every((x) => Number(x.user_id) > 0 && String(x.blob).startsWith('{') && String(x.blob).length < 20000);
+  if (p === '/notes' && m === 'PUT') { // daily summary: at = 'YYYY-MM-DD@HH' (India time); a richer (money) summary is kept unless the other one is much newer
+    if (!/^\d{4}-\d{2}-\d{2}@\d{2}$/.test(body.at || '') || !okBlobs(body.blobs)) return bad('note');
+    const level = myRoles.some((r) => ROLES[r]?.fin) ? 2 : 1;
+    for (const b of body.blobs) {
+      const ex = await env.DB.prepare('SELECT id, blob FROM notes WHERE user_id=? AND at=?').bind(Number(b.user_id), body.at).first();
+      const meta = ex ? JSON.parse(ex.blob) : null;
+      if (ex && meta.level > level && Date.now() - meta.ts < 2 * 3600000) continue;
+      const row = JSON.stringify({ level, ts: Date.now(), blob: b.blob });
+      if (ex) await env.DB.prepare('UPDATE notes SET blob=? WHERE id=?').bind(row, ex.id).run(); else await env.DB.prepare('INSERT INTO notes(user_id,at,blob) VALUES(?,?,?)').bind(Number(b.user_id), body.at, row).run();
+    }
+    return json({ ok: true });
+  }
+  if (p === '/alert' && m === 'POST') { // urgent: loss bill, credit limit, cash difference — pushed at once
+    if (!okBlobs(body.blobs)) return bad('alert');
+    const key = 'alerts_' + me.id + '_' + new Date().toISOString().slice(0, 13); const n = (await getSetting(env, key)) || 0; if (n >= 20) return json({ ok: true, limited: true }); await setSetting(env, key, n + 1);
+    let sent = 0; for (const b of body.blobs) sent += await pushTo(env, 'SELECT * FROM push_subs WHERE user_id=?', { ecies: b.blob, title: 'Lorav ⚠️', body: 'புது alert — tap பண்ணுங்க', url: '/#home' }, Number(b.user_id));
+    return json({ sent });
+  }
+
   // ---------- push ----------
   if (p === '/push/key') return json({ key: (await vapid(env)).publicKey });
   if (p === '/push/subscribe' && m === 'POST') {
@@ -277,9 +300,22 @@ async function api(req, env, url) {
   return bad('Not found', 404);
 }
 
+async function sendDueNotes(env) {
+  const now = new Date(Date.now() + 5.5 * 3600000); const key = now.toISOString().slice(0, 10) + '@' + String(now.getUTCHours()).padStart(2, '0');
+  const due = await all(env, 'SELECT * FROM notes WHERE at<=? ORDER BY at DESC', key); const done = new Set(); let sent = 0;
+  for (const n of due) { if (done.has(n.user_id)) continue; done.add(n.user_id); const meta = JSON.parse(n.blob); sent += await pushTo(env, 'SELECT * FROM push_subs WHERE user_id=?', { ecies: meta.blob, title: '📊 Lorav — இன்னைக்கு', body: 'Daily summary — tap பண்ணுங்க', url: '/#home' }, n.user_id); }
+  if (due.length) await env.DB.prepare('DELETE FROM notes WHERE at<=?').bind(key).run();
+  await env.DB.prepare('DELETE FROM login_fail WHERE ts<?').bind(new Date(Date.now() - 86400000).toISOString()).run();
+  await env.DB.prepare('DELETE FROM req_log WHERE ts<?').bind(new Date(Date.now() - 86400000).toISOString()).run();
+  return sent;
+}
+
 export default {
+  async scheduled(event, env) { await ensureSchema(env); try { console.log('notes', await sendDueNotes(env)); } catch (e) { console.log('notes failed', e.message); } },
   async fetch(req, env) {
     const url = new URL(req.url);
+    // Android app (APK) link: proves the APK and this site belong together, so it opens full screen
+    if (url.pathname === '/.well-known/assetlinks.json') return json([{ relation: ['delegate_permission/common.handle_all_urls'], target: { namespace: 'android_app', package_name: 'in.lorav.cfo', sha256_cert_fingerprints: ['A7:10:CB:58:99:23:5A:46:A4:AE:92:70:32:36:B3:EA:49:85:0C:C0:4B:D7:EB:A5:BE:AC:19:2B:37:31:9A:FE'] } }], 200, { 'Cache-Control': 'public, max-age=3600' });
     if (url.pathname.startsWith('/api/')) {
       try { await ensureSchema(env); return await api(req, env, url); } catch (e) { console.log('api error', e.stack || e.message); return bad('Server error: ' + e.message, 500); }
     }
