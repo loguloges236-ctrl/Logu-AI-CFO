@@ -19,6 +19,7 @@ export function computeAll(d, t, tIndia = t) {
     month: C.monthSummary(d.txns, C.monthKey(t)),
     networth: C.netWorth({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, fx }),
     accounts: d.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind)).map((a) => ({ name: a.name, value: a.value, currency: a.currency, date: a.bal_date || '' })),
+    summary: C.dailySummary({ txns: d.txns, assets: d.assets, debts: d.debts, prefs, fx, today: t }),
     split: C.currencySplit({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, txns: d.txns, fx }, t.slice(0, 7)),
     plan, debt: C.debtCompare(d.debts, prefs.extra_debt_payment, t), strategy: prefs.debt_strategy,
     stock, stock_value: C.stockValue(d.items),
@@ -45,7 +46,14 @@ export function upcomingNotes(d, o, t, days = 35) {
   if (o.tax.advance_tax_next) add(C.addDays(o.tax.advance_tax_next.date, -3), `Advance tax ${o.tax.advance_tax_next.date} (${o.tax.advance_tax_next.cumulative})`);
   const top = o.alerts.filter((a) => a.level !== 'green').slice(0, 2).map((a) => a.text);
   if (top.length) add(C.addDays(t, 1), top.join('\n'));
-  return Object.entries(map).map(([at, texts]) => ({ at, title: '🔔 Logu CFO', body: [...new Set(texts)].slice(0, 4).join('\n') }));
+  const out = Object.entries(map).map(([at, texts]) => ({ at, title: '🔔 Logu CFO', body: [...new Set(texts)].slice(0, 4).join('\n') }));
+  // daily summary at the chosen hour: today's (fresh, computed now on this phone) + next days as a reminder to open the app
+  const hh = String(Math.min(23, Math.max(0, Math.round(o.prefs.summary_hour ?? 21)))).padStart(2, '0');
+  const nowH = new Date(Date.now() + 3 * 3600000).getUTCHours(); const stamp = new Date(Date.now() + 3 * 3600000).toISOString().slice(11, 16);
+  const s0 = o.summary;
+  if (nowH < +hh) out.push({ at: `${t}@${hh}`, title: `📊 இன்னைக்கு கணக்கு (${stamp} வரை)`, body: C.summaryText(s0, { short: true }) });
+  for (let i = 1; i <= 6; i++) out.push({ at: `${C.addDays(t, i)}@${hh}`, title: '📊 Logu CFO — daily summary', body: `இன்னைக்கு app திறக்கல Boss — புது mail entries இன்னும் கணக்குல சேரல.\nகடைசியா தெரிஞ்சது (${t}): India ₹${C.fmt(s0.inr_total)}${s0.qar_total ? ' • QAR ' + C.fmt(s0.qar_total) : ''}\nTap பண்ணி திறந்தா இன்னைக்கு செலவு + advice வரும்.` });
+  return out;
 }
 
 export function chatReply(msg, o) {
@@ -69,6 +77,7 @@ export function chatReply(msg, o) {
       return { reply: o.accounts.map((a) => `🏦 ${a.name}: ${sym(a.value, a.currency)}${a.date ? ' (' + a.date + ')' : ''}`).join('\n') + `\n— India accounts மொத்தம் ${sym(o.split.inr.cash, 'INR')} • QAR ${f(o.split.qar.cash)}\nIndia net worth ${sym(o.split.inr.net, 'INR')}` };
     }
     case 'spend': { const m = o.month; return { reply: `இந்த மாசம் (${m.month}) செலவு ₹${f(m.total.out)}\nPersonal ₹${f(m.areas.personal.out)} | Business ₹${f(m.areas.business.out)} | Trading ₹${f(m.areas.trading.out)}\nQAR-ல செலவு QAR ${f(o.split.qar.out)}` }; }
+    case 'summary': return { reply: '📊 ' + C.summaryText(o.summary) + (o.summary.today_items.length ? '\n\nஇன்னைக்கு:\n' + o.summary.today_items.map((x) => `${x.type === 'unwanted' ? '🟡' : x.type === 'wanted' ? '🟢' : '⚪'} ${x.note} ₹${f(x.amount)}`).join('\n') : '') };
     case 'undo': return { undo: it.id || 'last' };
     case 'debt_add': return { debt: parseDebtEntry(msg) };
     case 'entry': { const e = parseChatEntry(msg); if (e) return { entry: e }; break; }

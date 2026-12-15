@@ -27,6 +27,7 @@ export const DEFAULT_PREFS = {
   retire_monthly_need: 50000,
   expected_return: 10,
   inflation: 6,
+  summary_hour: 21,              // daily summary notification time (Qatar hour, 0-23)
 };
 
 export const round = (n, d = 0) => { const f = 10 ** d; return Math.round((Number(n) || 0) * f) / f; };
@@ -342,4 +343,62 @@ export function fmt(n) {
   const last3 = s.slice(-3); const rest = s.slice(0, -3);
   const out = rest ? rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + last3 : last3;
   return (neg ? '-' : '') + out;
+}
+
+// ---------- Daily summary: balances, today's spend, wanted vs unwanted, what to control ----------
+export const WANTED = ['fuel', 'grocery', 'rent', 'bills', 'emi', 'medical', 'transfer', 'education', 'purchase', 'collection', 'sales', 'family', 'insurance'];
+export const UNWANTED = ['food', 'shopping', 'entertainment', 'subscription', 'travel', 'party', 'smoke', 'drinks'];
+export const spendType = (cat) => (WANTED.includes(cat) ? 'wanted' : UNWANTED.includes(cat) ? 'unwanted' : 'unknown');
+export function dailySummary({ txns, assets, debts, prefs, fx, today }) {
+  const ym = today.slice(0, 7); const day = +today.slice(8, 10);
+  const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+  const lastYm = ymd(new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 2, 1))).slice(0, 7);
+  const inr = (t) => t.amount_inr ?? toInr(t.amount, t.currency, fx);
+  const pers = txns.filter((t) => t.kind === 'out' && t.area === 'personal');
+  const todayOut = txns.filter((t) => t.kind === 'out' && t.date === today); const todayIn = txns.filter((t) => t.kind === 'in' && t.date === today);
+  const mtd = pers.filter((t) => t.date.slice(0, 7) === ym);
+  const lastSame = pers.filter((t) => t.date.slice(0, 7) === lastYm && +t.date.slice(8, 10) <= day);
+  const byCat = (rows) => rows.reduce((m, t) => { const c = t.category || 'other'; m[c] = (m[c] || 0) + inr(t); return m; }, {});
+  const cNow = byCat(mtd), cLast = byCat(lastSame);
+  const type = { wanted: 0, unwanted: 0, unknown: 0 }; for (const t of mtd) type[spendType(t.category || 'other')] += inr(t);
+  const spent = mtd.reduce((x, t) => x + inr(t), 0);
+  const emis = debts.filter((d) => d.balance > 0).reduce((x, d) => x + (d.emi || 0), 0);
+  const budget = (prefs.monthly_essentials_inr || 0) + emis; const perDay = budget / dim;
+  const projected = day ? (spent / day) * dim : 0;
+  const accs = assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind));
+  const tot = (c) => accs.filter((a) => a.currency === c).reduce((x, a) => x + a.value, 0);
+  // top unwanted shops / people this month
+  const shops = {}; for (const t of mtd) if (spendType(t.category || 'other') === 'unwanted') { const k = String(t.note || t.category).slice(0, 24); shops[k] = (shops[k] || 0) + inr(t); }
+  const topUnwanted = Object.entries(shops).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const rising = Object.entries(cNow).filter(([c, v]) => v > 1000 && v > (cLast[c] || 0) * 1.3).sort((a, b) => b[1] - (cLast[b[0]] || 0) - (a[1] - (cLast[a[0]] || 0))).slice(0, 2);
+  const falling = Object.entries(cLast).filter(([c, v]) => v > 1000 && (cNow[c] || 0) < v * 0.7).slice(0, 2);
+  const advice = [];
+  for (const a of accs) if (a.value < 0) advice.push(`🔴 ${a.name} minus-ல இருக்கு (${fmt(a.value)}) — முதல்ல இதை சரி பண்ணுங்க, OD வட்டி ஓடும்`);
+  if (budget && projected > budget * 1.05) advice.push(`🔴 இதே வேகத்துல போனா மாச செலவு ₹${fmt(projected)} ஆகும் — budget ₹${fmt(budget)}. தினமும் ₹${fmt(Math.max(0, (budget - spent) / Math.max(1, dim - day)))}-க்குள்ள செலவு பண்ணுங்க`);
+  else if (budget && spent) advice.push(`🟢 Budget-க்குள்ள இருக்கீங்க — மீதி ₹${fmt(Math.max(0, budget - spent))} (${dim - day} நாள்)`);
+  const uPct = spent ? Math.round((type.unwanted / spent) * 100) : 0;
+  if (uPct >= 20) advice.push(`🟡 தேவையில்லாத செலவு ${uPct}% (₹${fmt(type.unwanted)})${topUnwanted.length ? ' — அதிகம்: ' + topUnwanted.map(([k, v]) => `${k} ₹${fmt(v)}`).join(', ') : ''}. இதை பாதியா குறைச்சா மாசம் ₹${fmt(type.unwanted / 2)} மிச்சம்`);
+  for (const [c, v] of rising) advice.push(`📈 ${c} செலவு போன மாசத்தை விட அதிகம்: ₹${fmt(v)} (போன மாசம் இதே நாள் வரை ₹${fmt(cLast[c] || 0)})`);
+  for (const [c, v] of falling) advice.push(`📉 ${c} செலவு குறைஞ்சிருக்கு 👍 ₹${fmt(cNow[c] || 0)} (போன மாசம் ₹${fmt(v)})`);
+  if (type.unknown > spent * 0.3 && type.unknown > 2000) advice.push(`ℹ️ ₹${fmt(type.unknown)} செலவுக்கு வகை தெரியல — entry-ல ✏️ அழுத்தி category போடுங்க (food / shopping / grocery…), அப்போ தான் சரியா analyse பண்ண முடியும்`);
+  const todayAmt = todayOut.reduce((x, t) => x + inr(t), 0);
+  if (perDay && todayAmt > perDay * 2) advice.push(`🟡 இன்னைக்கு செலவு ₹${fmt(todayAmt)} — ஒரு நாள் அளவு ₹${fmt(perDay)}-ஐ விட ரொம்ப அதிகம்`);
+  return {
+    today, today_out: round(todayAmt), today_in: round(todayIn.reduce((x, t) => x + inr(t), 0)), today_items: todayOut.sort((a, b) => inr(b) - inr(a)).slice(0, 5).map((t) => ({ note: t.note || t.category, amount: round(inr(t)), type: spendType(t.category || 'other') })),
+    accounts: accs.map((a) => ({ name: a.name, value: a.value, currency: a.currency })), inr_total: round(tot('INR')), qar_total: round(tot('QAR')),
+    month: { spent: round(spent), budget: round(budget), projected: round(projected), wanted: round(type.wanted), unwanted: round(type.unwanted), unknown: round(type.unknown), unwanted_pct: uPct },
+    advice: advice.slice(0, 5),
+  };
+}
+export function summaryText(s, { short = false } = {}) {
+  const f = (n) => (n < 0 ? '-' : '') + fmt(Math.abs(n));
+  const acc = s.accounts.map((a) => `${a.name.replace(/\s*••\d{4}$/, '')}: ${a.currency === 'QAR' ? 'QAR ' : '₹'}${f(a.value)}`);
+  const lines = [
+    `💰 India மொத்தம் ₹${f(s.inr_total)}${s.qar_total ? ` • QAR ${f(s.qar_total)}` : ''}`,
+    ...(short ? [acc.join(' | ')] : acc.map((x) => '  ' + x)),
+    `🧾 இன்னைக்கு செலவு ₹${f(s.today_out)}${s.today_in ? ` • வரவு ₹${f(s.today_in)}` : ''}`,
+    `📅 மாசம்: ₹${f(s.month.spent)} / budget ₹${f(s.month.budget)} • தேவையானது ₹${f(s.month.wanted)} • தேவையில்லாதது ₹${f(s.month.unwanted)}`,
+    ...(short ? s.advice.slice(0, 2) : s.advice),
+  ];
+  return lines.join('\n');
 }

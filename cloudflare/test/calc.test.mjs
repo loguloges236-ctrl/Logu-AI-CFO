@@ -250,3 +250,13 @@ test('money receipt voucher (handwritten, via Live Text)', async () => {
   const t = parseReceipt('ceived with hans Jn FARIS\nPayment of Bill NO. .Ndokwveueeeee');
   assert.equal(t.kind, 'in'); assert.equal(t.bill, ''); assert.equal(t.amount, null);
 });
+
+test('daily summary: wanted vs unwanted, advice', async () => {
+  const { dailySummary, summaryText, DEFAULT_PREFS } = await import('../public/lib/calc.js');
+  const tx = (date, cat, amt, note) => ({ date, kind: 'out', area: 'personal', category: cat, amount: amt, currency: 'INR', amount_inr: amt, note });
+  const s = dailySummary({ txns: [tx('2026-12-15', 'food', 800, 'zomato'), tx('2026-12-15', 'fuel', 500, 'petrol'), tx('2026-12-03', 'shopping', 6000, 'amazon'), tx('2026-12-02', 'rent', 8000, 'rent'), tx('2026-11-03', 'shopping', 1000, 'amazon')],
+    assets: [{ name: 'AXIS NRO ••4819', kind: 'savings', currency: 'INR', value: 11333 }, { name: 'AXIS Current ••3519', kind: 'savings', currency: 'INR', value: -1951.54 }], debts: [], prefs: { ...DEFAULT_PREFS, monthly_essentials_inr: 20000 }, fx: 25, today: '2026-12-15' });
+  assert.equal(s.today_out, 1300); assert.equal(s.month.unwanted, 6800); assert.equal(s.month.wanted, 8500);
+  assert.ok(s.advice.some((a) => /minus/.test(a))); assert.ok(s.advice.some((a) => /தேவையில்லாத/.test(a))); assert.ok(s.advice.some((a) => /shopping/.test(a)));
+  assert.ok(/India மொத்தம் ₹9,381/.test(summaryText(s)));
+});

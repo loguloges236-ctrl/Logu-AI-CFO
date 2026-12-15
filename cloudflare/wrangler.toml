@@ -19,7 +19,7 @@ migrations_dir = "migrations"
 #  03:00 UTC = 06:00 Qatar: morning summary
 #  10:30 UTC Mon-Fri = 16:00 India: Dhan P&L sync after market
 [triggers]
-crons = ["0 */6 * * *", "0 3 * * *", "30 10 * * 1-5"]
+crons = ["0 * * * *", "30 10 * * 1-5"]
 
 [observability]
 enabled = true

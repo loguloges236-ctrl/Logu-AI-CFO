@@ -52,7 +52,7 @@ export function guessCategory(s) { for (const [c, re] of CATS) if (re.test(s)) r
 // ---- chat ----
 const IN_WORDS = /(salary|sambalam|சம்பளம்|வந்தது|வந்துச்சு|vanthathu|vanthuchu|vandhuchu|vandhathu|received|income|credit|sales|sale|விற்பனை|வித்தது|vithathu|profit|labam|லாபம்|கிடைச்சது|kidaichathu)/i;
 const BAL_WORDS = /(account\s*la\s*(irukku|iruku)|a\/c\s*la|balance|bal\b|irukku|iruku|இருக்கு|கையில|kaiyila|kaila|ipa\b|ippo\b)/i;
-const BIZ_WORDS = /(sales|sale|stock|purchase|client|supplier|shop|கடை|business|விற்பனை|வித்தது|சரக்கு|bill)/i;
+const BIZ_WORDS = /(sales|sale|stock|purchase|client|supplier|shop\b|கடை|business|விற்பனை|வித்தது|சரக்கு|bill)/i;
 const TRD_WORDS = /(trade|trading|dhan|nifty|banknifty|option|f&o|fno)/i;
 
 export function parseChatEntry(msg) {
@@ -113,6 +113,7 @@ export function chatIntent(msg) {
   if (buy && amt) { let a = num(amt[1]); const u = (amt[2] || '').toLowerCase(); if (u === 'k' || u === 'ஆயிரம்') a *= 1000; if (['l', 'lakh', 'lakhs', 'லட்சம்'].includes(u)) a *= 100000; return { intent: 'afford', amount: a }; }
   if (has(/(கடன்|debt|loan|emi|kadan|kadhan)/) && (has(/(எப்போ|when|முடியும்|free|plan|eppo|mudiyum|mudiyuma|adaikka|அடைக்க)/) || (!amt && has(Q)))) return { intent: 'debt' };
   if (amt && parseDebtEntry(msg)) return { intent: 'debt_add' };
+  if (!amt && has(/(summary|summery|report|advice|advise|analys|analyz|அறிக்கை|கணக்கு சொல்லு|kanakku sollu|unwanted|wanted|தேவையில்லா|thevaiyilla|control|manage|reduce|kuraikka|குறைக்க|எங்க போகுது|enga poguthu|today spend|innaikku selavu|இன்னைக்கு செலவு)/)) return { intent: 'summary' };
   if (!amt) {
     if (has(/(account|a\/c|bank|nro|nre|current|savings|balance|bal\b|irukku|iruku|இருக்கு|kaiyila|கையில|cash|panam|பணம்)/) && has(/(evlo|evvalo|evalo|எவ்வளவு|எவ்ளோ|how much|enna|என்ன|list|kaattu|kattu|காட்டு|show|\?|ellam|எல்லா|all|irukku|iruku|இருக்கு)/)) return { intent: 'accounts' };
     if (has(/(selavu|செலவு|spent|spend|expense|pochu|போச்சு|ponathu|போனது)/)) return { intent: 'spend' };

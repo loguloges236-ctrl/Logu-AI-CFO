@@ -210,6 +210,21 @@ function accountsCard() {
   <div class="row"><span class="grow"><b>India மொத்தம்</b></span><b class="${tot('INR') < 0 ? 'neg' : 'pos'}">${sym(tot('INR'), 'INR')}</b></div>${accs.some((a) => a.currency === 'QAR') ? `<div class="row"><span class="grow"><b>Qatar மொத்தம்</b></span><b>${sym(tot('QAR'), 'QAR')}</b></div>` : ''}</div>`;
 }
 
+
+function summaryCard() {
+  const s = O.summary; if (!s) return '';
+  const f = (n) => (n < 0 ? '-' : '') + '₹' + fmt(Math.abs(n));
+  const m = s.month; const w = m.spent ? Math.round(m.wanted / m.spent * 100) : 0, u = m.unwanted_pct, k = m.spent ? 100 - w - u : 0;
+  return `<h2>📊 இன்னைக்கு summary</h2><div class="card">
+  <div class="row"><span class="grow">இன்னைக்கு செலவு</span><b class="neg">${f(s.today_out)}</b></div>${s.today_in ? `<div class="row"><span class="grow">இன்னைக்கு வரவு</span><b class="pos">${f(s.today_in)}</b></div>` : ''}
+  ${s.today_items.map((x) => `<div class="row small"><span class="grow">${x.type === 'unwanted' ? '🟡' : x.type === 'wanted' ? '🟢' : '⚪'} ${esc(String(x.note).slice(0, 30))}</span><span>${f(x.amount)}</span></div>`).join('')}
+  <div class="row" style="margin-top:6px"><span class="grow">இந்த மாசம் (personal)</span><b>${f(m.spent)}${m.budget ? ' / ' + f(m.budget) : ''}</b></div>
+  <div class="bar" style="display:flex;height:10px;border-radius:6px;overflow:hidden;margin:6px 0"><i style="width:${w}%;background:var(--grn)"></i><i style="width:${u}%;background:var(--yel)"></i><i style="width:${k}%;background:#555"></i></div>
+  <div class="muted small">🟢 தேவையானது ${f(m.wanted)} • 🟡 தேவையில்லாதது ${f(m.unwanted)} • ⚪ வகை தெரியாதது ${f(m.unknown)}</div>
+  ${s.advice.map((a) => `<div class="small" style="margin-top:6px">${esc(a)}</div>`).join('')}
+  <div class="muted small" style="margin-top:6px">தினமும் ${String(O.prefs.summary_hour ?? 21).padStart(2, '0')}:00-க்கு இந்த summary notification வரும் (Settings-ல நேரம் மாத்தலாம்).</div></div>`;
+}
+
 // ---------- HOME (Feature 1 + 7) ----------
 async function home() {
   const tx = await list('txns'); const m = O.month; const nw = O.networth;
@@ -220,6 +235,7 @@ async function home() {
    <div class="card" style="margin:0" ${act(() => curList('INR'))}><div class="muted small">🇮🇳 இந்தியா (₹)</div><div class="big ${cls(O.split.inr.net)}">₹${fmt(O.split.inr.net)}</div><div class="muted small">India net worth</div><div class="small">Account-ல ₹${fmt(O.split.inr.cash)}</div><div class="small neg">இந்த மாசம் செலவு ₹${fmt(O.split.inr.out)}</div><div class="small pos">வந்தது ₹${fmt(O.split.inr.in)}</div><div class="muted small">👆 tap: விவரம்</div></div>
   </div>
   ${accountsCard()}
+  ${summaryCard()}
   <div class="card"><div class="muted small">மொத்த Net worth (ரெண்டும் சேர்த்து)</div><div class="big ${cls(nw.total)}">${money(nw.total)}</div><div class="muted small">₹${fmt(nw.total)} • QAR ${fmt(nw.total_qar)} • 1 QAR = ₹${O.fx}</div>
   <div class="grid3" style="margin-top:10px"><div class="stat"><div class="l">Personal</div><div class="v">${money(nw.byArea.personal)}</div></div><div class="stat"><div class="l">Business</div><div class="v">${money(nw.byArea.business)}</div></div><div class="stat"><div class="l">Trading</div><div class="v">${money(nw.byArea.trading)}</div></div></div></div>
   <h2>இந்த மாசம் (${m.month})</h2><div class="grid3">${card('personal', 'Personal')}${card('business', 'Business')}${card('trading', 'Trading')}</div>
@@ -336,7 +352,7 @@ async function more() {
     <h2>4. Dhan auto sync</h2><div class="card">${dh.enc_key ? '' : '<div class="alert yellow">Cloudflare-ல ENC_KEY secret set பண்ணணும் (README பாருங்க)</div>'}<div>Status: ${dh.set ? '✅ Connected' : '❌ இல்லை'}</div>
     ${form([{ k: 'client_id', label: 'Dhan Client ID', req: true }, { k: 'token', label: 'Access Token', type: 'password', req: true }], async (x) => { await api('/dhan', { method: 'PUT', body: x }); toast('✅ Saved (encrypted)'); render(); }, 'Save')}<div class="muted small">Dhan web → Profile → DhanHQ Trading APIs → Access token. Token expire ஆனா புதுசு போடுங்க. தினமும் 4PM IST-க்கு தானா sync.</div></div>`;
   }
-  const L = { salary_qar: 'Salary (QAR/மாசம்)', salary_day: 'Salary தேதி', monthly_essentials_inr: 'அவசிய செலவு ₹/மாசம் (EMI தவிர)', emergency_months: 'Emergency fund (மாசம்)', invest_rate_threshold: 'இந்த % மேல கடன் முதல்ல அடை', fx_fallback: 'QAR→INR (live rate இல்லன்னா)', risk_pct: 'Risk per trade %', daily_loss_limit: 'Daily loss limit ₹', weekly_loss_limit: 'Weekly loss limit ₹', trading_capital_pct: 'Trading capital limit %', profit_target: 'மாசம் profit target ₹', drawdown_alert_pct: 'Drawdown alert %', stock_target_days: 'எத்தனை நாளுக்கு stock', stock_lead_days: 'Supplier lead days', dead_stock_days: 'Dead stock நாள்', gst_due_day: 'GST due தேதி', nri_days_warn: 'India நாள் warning', alert_emi_days: 'EMI alert (நாள் முன்)' };
+  const L = { salary_qar: 'Salary (QAR/மாசம்)', salary_day: 'Salary தேதி', monthly_essentials_inr: 'அவசிய செலவு ₹/மாசம் (EMI தவிர)', emergency_months: 'Emergency fund (மாசம்)', invest_rate_threshold: 'இந்த % மேல கடன் முதல்ல அடை', fx_fallback: 'QAR→INR (live rate இல்லன்னா)', risk_pct: 'Risk per trade %', daily_loss_limit: 'Daily loss limit ₹', weekly_loss_limit: 'Weekly loss limit ₹', trading_capital_pct: 'Trading capital limit %', profit_target: 'மாசம் profit target ₹', drawdown_alert_pct: 'Drawdown alert %', stock_target_days: 'எத்தனை நாளுக்கு stock', stock_lead_days: 'Supplier lead days', dead_stock_days: 'Dead stock நாள்', gst_due_day: 'GST due தேதி', nri_days_warn: 'India நாள் warning', alert_emi_days: 'EMI alert (நாள் முன்)', summary_hour: 'Daily summary நேரம் (மணி 0-23, Qatar)' };
   return head + `<h2>Settings</h2><div class="card">${form(Object.entries(L).map(([k, l]) => ({ k, label: l, type: 'number', val: pr[k] })), async (x) => { await St.setPrefs(x); toast('✅ Saved'); await refresh(); })}</div>
   <h2>📄 Reports</h2><div class="card"><div class="grid2"><button ${act(() => showReport('month'))}>இந்த மாசம்</button><button class="sec" ${act(() => showReport('year'))}>இந்த வருஷம் (FY)</button></div><div class="muted small" style="margin-top:6px">Report திறந்து 🖨️ அழுத்தினா PDF-ஆ save பண்ணலாம்.</div></div>
   <h2>🏦 Bank statement upload</h2><div class="card"><div class="muted small">PDF / Excel / CSV statement-ஐ தேர்ந்தெடுங்க (ஒரே தடவையில பல account statement-உம் தேர்ந்தெடுக்கலாம்). Account number, NRO / NRE / Current, closing balance எல்லாம் தானா கண்டுபிடிக்கும். File இந்த phone-லயே படிக்கப்படும் — server-க்கு போகாது. Import-க்கு முன்னாடி preview காட்டும்; ஏற்கனவே இருக்குற entries மறுபடி சேராது.</div>

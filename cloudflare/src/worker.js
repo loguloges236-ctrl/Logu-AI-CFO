@@ -90,10 +90,17 @@ async function pushAll(env, data) {
   for (const s of subs) { try { const st = await sendPush(s, data, v); if (st === 404 || st === 410) await env.DB.prepare('DELETE FROM push_subs WHERE endpoint=?').bind(s.endpoint).run(); else if (st < 300) ok++; } catch (e) { console.log('push fail', e.message); } }
   return ok;
 }
+// timed notes (daily summary): at = 'YYYY-MM-DD@HH' (Qatar). Only the newest due one is sent; older missed ones are dropped.
+async function sendTimedNotes(env) {
+  const now = new Date(Date.now() + 3 * 3600000); const key = now.toISOString().slice(0, 10) + '@' + String(now.getUTCHours()).padStart(2, '0');
+  const due = await all(env, "SELECT * FROM notes WHERE at LIKE '%@%' AND at<=? ORDER BY at DESC", key);
+  if (due.length) { await pushAll(env, { enc: due[0].blob, title: 'Logu CFO', body: 'இன்னைக்கு கணக்கு — tap பண்ணுங்க', url: '/#home' }); await env.DB.prepare("DELETE FROM notes WHERE at LIKE '%@%' AND at<=?").bind(key).run(); }
+  return due.length;
+}
 async function sendDueNotes(env) {
-  const due = await all(env, 'SELECT * FROM notes WHERE at<=? ORDER BY at', today());
+  const due = await all(env, "SELECT * FROM notes WHERE at<=? AND at NOT LIKE '%@%' ORDER BY at", today());
   for (const n of due) await pushAll(env, { enc: n.blob, title: 'Logu CFO', body: 'புது alert — app திறந்து பாருங்க' });
-  if (due.length) await env.DB.prepare('DELETE FROM notes WHERE at<=?').bind(today()).run();
+  if (due.length) await env.DB.prepare("DELETE FROM notes WHERE at<=? AND at NOT LIKE '%@%'").bind(today()).run();
   const inbox = (await env.DB.prepare('SELECT COUNT(*) n FROM inbox').first()).n;
   if (!due.length) await pushAll(env, { title: 'காலை வணக்கம் Boss ☀️', body: inbox ? `${inbox} புது entries (SMS/Dhan) — Face ID-ல திறந்து பாருங்க` : 'இன்னைக்கு plan பார்க்க tap பண்ணுங்க', url: '/#home' });
   return due.length;
@@ -211,7 +218,7 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
   if (p === '/notes' && m === 'PUT') {
-    const notes = (body.notes || []).slice(0, 200).filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n.at) && String(n.blob).startsWith('v1.'));
+    const notes = (body.notes || []).slice(0, 200).filter((n) => /^\d{4}-\d{2}-\d{2}(@\d{2})?$/.test(n.at) && String(n.blob).startsWith('v1.'));
     await env.DB.batch([env.DB.prepare('DELETE FROM notes'), ...notes.map((n) => env.DB.prepare('INSERT INTO notes(at,blob) VALUES(?,?)').bind(n.at, n.blob))]);
     return json({ scheduled: notes.length });
   }
@@ -253,7 +260,11 @@ export default {
     const run = async (n, fn) => { try { console.log(n, await fn()); } catch (e) { console.log(n, 'failed', e.message); } };
     const c = event.cron;
     if (c === '30 10 * * 1-5') await run('dhan', () => syncDhan(env));
-    if (c === '0 3 * * *') { await run('fx', () => syncFx(env)); await run('notes', () => sendDueNotes(env)); }
-    if (c === '0 */6 * * *') { await run('fx', () => syncFx(env)); await run('rate', () => rateAlert(env)); }
+    if (c === '0 * * * *') {                       // every hour
+      const h = new Date().getUTCHours();
+      if (h === 3) { await run('fx', () => syncFx(env)); await run('notes', () => sendDueNotes(env)); }
+      else if (h % 6 === 0) { await run('fx', () => syncFx(env)); await run('rate', () => rateAlert(env)); }
+      await run('timed', () => sendTimedNotes(env));
+    }
   },
 };
