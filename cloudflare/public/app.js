@@ -1,7 +1,7 @@
 // Logu AI CFO — iPhone PWA (vanilla JS, no build step). Zero-knowledge: data is decrypted only here.
 import * as St from './lib/store.js';
 import { computeAll, chatReply, upcomingNotes } from './lib/compute.js';
-import { parseStatementRows, parsePdfLines, toTxns } from './lib/statement.js';
+import { parseStatementRows, parsePdfLines, toTxns, accountInfo, closingFromRows, splitByAccount } from './lib/statement.js';
 import { parseReceipt, parseNoteLines } from './lib/receipt.js';
 import { prepImage } from './lib/ocrprep.js';
 import { monthSummary, fmt as fmtI } from './lib/calc.js';
@@ -152,12 +152,12 @@ window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); }
 // tap on QAR / INR card: this month's entries of that currency with running total + India net worth breakdown
 function curList(cur) {
   const m = today().slice(0, 7); const tx = St.S.data.txns.filter((t) => t.currency === cur && t.date.slice(0, 7) === m).sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
-  const sym = (n) => (cur === 'QAR' ? 'QAR ' : '₹') + fmt(n); let run = 0;
+  const sym = (n) => (n < 0 ? '-' : '') + (cur === 'QAR' ? 'QAR ' : '₹') + fmt(Math.abs(n)); let run = 0;
   const rows = tx.map((t) => { if (t.kind === 'out') run += t.amount; return `<tr><td>${t.date.slice(5)}</td><td>${esc((t.note || t.category || '').slice(0, 28))}</td><td class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${fmt(t.amount)}</td><td class="muted small">${t.kind === 'out' ? sym(run) : ''}</td></tr>`; }).join('');
   const sp = O.split;
   const head = cur === 'QAR'
     ? `<div class="row"><span class="grow">கையில / bank-ல இருப்பு</span><b>${sym(sp.qar.cash)}</b></div><div class="row"><span class="grow">இந்த மாசம் மொத்த செலவு</span><b class="neg">${sym(sp.qar.out)}</b></div><div class="muted small">QAR செலவு போட்டா (chat / photo / form) இருப்புல இருந்து தானா கழியும்.</div>`
-    : `<div class="row"><span class="grow">Bank account-ல (mail Avl Bal / statement)</span><b>${sym(sp.inr.cash)}</b></div><div class="row"><span class="grow">FD / MF / gold / மற்றது</span><b>${sym(sp.inr.other)}</b></div><div class="row"><span class="grow">Business stock</span><b>${sym(sp.inr.stock)}</b></div><div class="row"><span class="grow">வர வேண்டியது − கொடுக்க வேண்டியது</span><b>${sym(sp.inr.dues)}</b></div><div class="row"><span class="grow">கடன்</span><b class="neg">−${sym(sp.inr.debts)}</b></div><div class="row"><span class="grow"><b>India net worth</b></span><b class="${cls(sp.inr.net)}">${sym(sp.inr.net)}</b></div><hr><div class="row"><span class="grow">இந்த மாசம் வந்தது</span><b class="pos">${sym(sp.inr.in)}</b></div><div class="row"><span class="grow">இந்த மாசம் செலவு</span><b class="neg">${sym(sp.inr.out)}</b></div>`;
+    : `${St.S.data.assets.filter((a) => a.currency === 'INR' && ['savings', 'cash', 'emergency'].includes(a.kind)).map((a) => `<div class="row"><span class="grow">🏦 ${esc(a.name)}<div class="muted small">${a.bal_date ? 'balance ' + a.bal_date : 'balance தேதி இல்லை'}</div></span><b class="${a.value < 0 ? 'neg' : ''}">${sym(a.value)}</b></div>`).join('')}<div class="row"><span class="grow"><b>Bank accounts மொத்தம்</b></span><b class="${sp.inr.cash < 0 ? 'neg' : ''}">${sym(sp.inr.cash)}</b></div><div class="row"><span class="grow">FD / MF / gold / மற்றது</span><b>${sym(sp.inr.other)}</b></div><div class="row"><span class="grow">Business stock</span><b>${sym(sp.inr.stock)}</b></div><div class="row"><span class="grow">வர வேண்டியது − கொடுக்க வேண்டியது</span><b>${sym(sp.inr.dues)}</b></div><div class="row"><span class="grow">கடன்</span><b class="neg">−${sym(sp.inr.debts)}</b></div><div class="row"><span class="grow"><b>India net worth</b></span><b class="${cls(sp.inr.net)}">${sym(sp.inr.net)}</b></div><hr><div class="row"><span class="grow">இந்த மாசம் வந்தது</span><b class="pos">${sym(sp.inr.in)}</b></div><div class="row"><span class="grow">இந்த மாசம் செலவு</span><b class="neg">${sym(sp.inr.out)}</b></div>`;
   sheet(cur === 'QAR' ? '🇶🇦 QAR — இந்த மாசம்' : '🇮🇳 India ₹ — இந்த மாசம்', `${head}<h3>Entries (${m})</h3>${tx.length ? `<div style="max-height:320px;overflow:auto"><table><tr><th>தேதி</th><th>விவரம்</th><th>தொகை</th><th>செலவு கூட்டல்</th></tr>${rows}</table></div>` : '<div class="muted">இந்த மாசம் entry இல்லை</div>'}`);
 }
 
@@ -289,9 +289,9 @@ async function more() {
   const L = { salary_qar: 'Salary (QAR/மாசம்)', salary_day: 'Salary தேதி', monthly_essentials_inr: 'அவசிய செலவு ₹/மாசம் (EMI தவிர)', emergency_months: 'Emergency fund (மாசம்)', invest_rate_threshold: 'இந்த % மேல கடன் முதல்ல அடை', fx_fallback: 'QAR→INR (live rate இல்லன்னா)', risk_pct: 'Risk per trade %', daily_loss_limit: 'Daily loss limit ₹', weekly_loss_limit: 'Weekly loss limit ₹', trading_capital_pct: 'Trading capital limit %', profit_target: 'மாசம் profit target ₹', drawdown_alert_pct: 'Drawdown alert %', stock_target_days: 'எத்தனை நாளுக்கு stock', stock_lead_days: 'Supplier lead days', dead_stock_days: 'Dead stock நாள்', gst_due_day: 'GST due தேதி', nri_days_warn: 'India நாள் warning', alert_emi_days: 'EMI alert (நாள் முன்)' };
   return head + `<h2>Settings</h2><div class="card">${form(Object.entries(L).map(([k, l]) => ({ k, label: l, type: 'number', val: pr[k] })), async (x) => { await St.setPrefs(x); toast('✅ Saved'); await refresh(); })}</div>
   <h2>📄 Reports</h2><div class="card"><div class="grid2"><button ${act(() => showReport('month'))}>இந்த மாசம்</button><button class="sec" ${act(() => showReport('year'))}>இந்த வருஷம் (FY)</button></div><div class="muted small" style="margin-top:6px">Report திறந்து 🖨️ அழுத்தினா PDF-ஆ save பண்ணலாம்.</div></div>
-  <h2>🏦 Bank statement upload</h2><div class="card"><div class="muted small">PDF / Excel / CSV statement-ஐ தேர்ந்தெடுங்க. File இந்த phone-லயே படிக்கப்படும் — server-க்கு போகாது. Import-க்கு முன்னாடி preview காட்டும்; ஏற்கனவே இருக்குற entries மறுபடி சேராது.</div>
-  <div class="grid2" style="margin-top:8px"><select id="stmtarea">${AREA.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select><select id="stmtcur"><option>INR</option><option>QAR</option></select></div><select id="stmtacc" style="margin-top:8px"><option value="0">Account (optional)</option>${St.S.data.assets.filter((a) => ['savings', 'cash', 'emergency', 'trading_capital'].includes(a.kind)).map((a) => `<option value="${a.id}">${esc(a.name)}${a.last4 ? ' ••' + esc(a.last4) : ''}</option>`).join('')}</select>
-  <input type="file" id="stmtfile" accept=".pdf,.csv,.xlsx,.xls,application/pdf,text/csv" style="margin-top:8px"><div id="stmtout"></div></div>
+  <h2>🏦 Bank statement upload</h2><div class="card"><div class="muted small">PDF / Excel / CSV statement-ஐ தேர்ந்தெடுங்க (ஒரே தடவையில பல account statement-உம் தேர்ந்தெடுக்கலாம்). Account number, NRO / NRE / Current, closing balance எல்லாம் தானா கண்டுபிடிக்கும். File இந்த phone-லயே படிக்கப்படும் — server-க்கு போகாது. Import-க்கு முன்னாடி preview காட்டும்; ஏற்கனவே இருக்குற entries மறுபடி சேராது.</div>
+  <div class="grid2" style="margin-top:8px"><select id="stmtarea">${AREA.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select><select id="stmtcur"><option>INR</option><option>QAR</option></select></div>
+  <input type="file" id="stmtfile" multiple accept=".pdf,.csv,.xlsx,.xls,application/pdf,text/csv" style="margin-top:8px"><div id="stmtout"></div></div>
   <h2>Data</h2><div class="card"><button style="width:100%" ${act(exportCsv)}>⬇️ Excel/CSV export (இந்த phone-ல மட்டும்)</button>
   <div class="grid2" style="margin-top:8px"><button class="sec" ${act(downloadBackup)}>🔐 Encrypted backup</button><button class="sec" ${act(() => $('#restorefile').click())}>♻️ Backup restore</button></div><input type="file" id="restorefile" accept=".json,application/json" style="display:none">
   <div class="muted small">Backup file encrypted-ஆ இருக்கும் — உங்க Face ID / password இல்லாம யாராலும் திறக்க முடியாது.</div>
@@ -347,39 +347,58 @@ async function readStatement(file) {
       for (const it of tc.items) { const y = Math.round(it.transform[5] / 3); if (!byY.has(y)) byY.set(y, []); byY.get(y).push({ x: it.transform[4], s: it.str }); }
       [...byY.entries()].sort((a, b) => b[0] - a[0]).forEach(([, its]) => lines.push(its.sort((a, b) => a.x - b.x).map((t) => t.s).join(' ')));
     }
-    return parsePdfLines(lines);
+    return splitByAccount(lines).map((p) => { const rows = parsePdfLines(p.lines); return { rows, info: accountInfo(p.head.join('\n') + '\n' + p.lines.filter((l) => /closing|account|a\/c|nro|nre|current/i.test(l)).join('\n')) }; }).filter((p) => p.rows.length);
   }
   if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
     await loadScript('/vendor/xlsx.full.min.js');
     const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
-    let best = [];
-    for (const sn of wb.SheetNames) { const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' }); const p = parseStatementRows(rows); if (p.length > best.length) best = p; }
-    return best;
+    const parts = [];
+    for (const sn of wb.SheetNames) { const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' }); const p = parseStatementRows(rows); if (p.length) parts.push({ rows: p, info: accountInfo(p.headText + '\n' + rows.slice(-15).map((r) => r.join(' ')).join('\n') + '\n' + file.name) }); }
+    return parts;
   }
   const text = await file.text();
   const rows = text.split(/\r?\n/).map((l) => { const r = []; let f = ''; let q = false; for (const c of l) { if (q) { if (c === '"') q = false; else f += c; } else if (c === '"') q = true; else if (c === ',') { r.push(f); f = ''; } else f += c; } r.push(f); return r; });
-  return parseStatementRows(rows);
+  const p = parseStatementRows(rows); return p.length ? [{ rows: p, info: accountInfo(p.headText + '\n' + rows.slice(-15).map((r) => r.join(' ')).join('\n') + '\n' + file.name) }] : [];
 }
 document.addEventListener('change', async (e) => {
-  if (e.target.id === 'stmtfile' && e.target.files[0]) {
+  if (e.target.id === 'stmtfile' && e.target.files.length) {
     const out = $('#stmtout'); out.innerHTML = '<div class="muted">படிக்குது…</div>';
     try {
-      const parsed = await readStatement(e.target.files[0]);
-      if (!parsed.length) { out.innerHTML = '<div class="alert yellow">இந்த file-ல transactions கண்டுபிடிக்க முடியல. Excel/CSV format-ல download பண்ணி try பண்ணுங்க, இல்லன்னா file format-ஐ Claude-கிட்ட காட்டுங்க.</div>'; return; }
       const area = $('#stmtarea').value; const currency = $('#stmtcur').value;
-      const acc = Number($('#stmtacc').value) || 0;
-      pendingStmt = toTxns(parsed, { area, currency }).map((t) => ({ ...t, account: acc }));
-      const tin = pendingStmt.filter((t) => t.kind === 'in').reduce((s, t) => s + t.amount, 0); const tout = pendingStmt.filter((t) => t.kind === 'out').reduce((s, t) => s + t.amount, 0);
-      out.innerHTML = `<div class="small" style="margin:8px 0">${pendingStmt.length} transactions • வரவு ${fmt(tin)} • செலவு ${fmt(tout)} (${currency})</div>
-        <div style="max-height:260px;overflow:auto"><table><tr><th>Date</th><th>விவரம்</th><th>தொகை</th></tr>${pendingStmt.slice(0, 50).map((t) => `<tr><td>${t.date}</td><td>${esc(t.note.slice(0, 40))}</td><td class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${fmt(t.amount)}</td></tr>`).join('')}</table></div>
-        <button style="width:100%;margin-top:8px" ${act(async () => {
-          const r = await St.importTxns(pendingStmt, { account: acc }); pendingStmt = null; await refresh();
+      const parts = [];
+      for (const f of e.target.files) for (const p of await readStatement(f)) parts.push({ ...p, file: f.name });
+      if (!parts.length) { out.innerHTML = '<div class="alert yellow">இந்த file-ல transactions கண்டுபிடிக்க முடியல. Excel/CSV format-ல download பண்ணி try பண்ணுங்க, இல்லன்னா file format-ஐ Claude-கிட்ட காட்டுங்க.</div>'; return; }
+      const accs = St.S.data.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind) && a.currency === currency);
+      pendingStmt = parts.map((p) => {
+        const cl = closingFromRows(p.rows) || (p.info.closing !== null ? { balance: p.info.closing, date: p.rows.reduce((m, r) => (r.date > m ? r.date : m), '') } : null);
+        const match = p.info.last4 ? accs.find((a) => a.last4 === p.info.last4) : null;
+        const name = [p.info.bank, p.info.type || 'Bank'].filter(Boolean).join(' ') + (p.info.last4 ? ' ••' + p.info.last4 : '');
+        return { ...p, cl, accId: match ? match.id : 0, name, txns: toTxns(p.rows, { area, currency }) };
+      });
+      const sym = (n) => (n < 0 ? '-' : '') + (currency === 'QAR' ? 'QAR ' : '₹') + fmt(Math.abs(n));
+      out.innerHTML = pendingStmt.map((p, i) => {
+        const tin = p.txns.filter((t) => t.kind === 'in').reduce((x, t) => x + t.amount, 0); const tout = p.txns.filter((t) => t.kind === 'out').reduce((x, t) => x + t.amount, 0);
+        return `<div class="card" style="margin-top:8px"><b>🏦 ${esc(p.name)}</b><div class="muted small">${esc(p.file)} • ${p.txns.length} transactions • வரவு ${fmt(tin)} • செலவு ${fmt(tout)}</div>
+        <div class="row"><span class="grow">Closing balance${p.cl ? ' (' + p.cl.date + ')' : ''}</span><b class="${p.cl && p.cl.balance < 0 ? 'neg' : 'pos'}">${p.cl ? sym(p.cl.balance) : 'கண்டுபிடிக்கல'}</b></div>
+        <select data-acc="${i}"><option value="0">➕ புது account: ${esc(p.name)}</option>${accs.map((a) => `<option value="${a.id}" ${a.id === p.accId ? 'selected' : ''}>${esc(a.name)}${a.last4 && !a.name.includes(a.last4) ? ' ••' + esc(a.last4) : ''}</option>`).join('')}</select>
+        ${p.info.last4 ? '' : '<div class="muted small">⚠️ Account number கண்டுபிடிக்கல — மேல சரியான account-ஐ தேர்ந்தெடுங்க</div>'}</div>`;
+      }).join('') + `<button style="width:100%;margin-top:8px" ${act(async () => {
           const li = (t) => `<tr><td>${t.date}</td><td>${esc((t.note || '').slice(0, 36))}</td><td class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${fmt(t.amount)}</td></tr>`;
-          sheet('🏦 Statement சரிபார்ப்பு', `<div class="alert green">✅ ${r.matched} entries mail-லயும் statement-லயும் ஒன்னா இருக்கு — ஒரே entry தான் வெச்சிருக்கேன் (✅ உறுதி)</div>
-            ${r.onlyMail.length ? `<div class="alert red" style="margin-top:8px">⚠️ ${r.onlyMail.length} entries mail-ல வந்தது, ஆனா statement-ல இல்லை — சரி பாருங்க (தப்புன்னா முகப்பு-ல ✕)</div><table>${r.onlyMail.map(li).join('')}</table>` : ''}
-            ${r.onlyStmt.length ? `<div class="alert yellow" style="margin-top:8px">🏦 ${r.onlyStmt.length} entries statement-ல மட்டும் இருந்தது (mail வரல) — புதுசா சேர்த்தாச்சு</div><table>${r.onlyStmt.map(li).join('')}</table>` : ''}
-            ${r.dup ? `<div class="muted small" style="margin-top:8px">${r.dup} rows ஏற்கனவே இதே statement-ல இருந்து import ஆனது — மறுபடி சேர்க்கல</div>` : ''}`);
-        })}>✅ ${pendingStmt.length} entries import பண்ணு</button>`;
+          let html = ''; let total = 0;
+          for (const [i, p] of pendingStmt.entries()) {
+            const sel = Number(document.querySelector(`select[data-acc="${i}"]`).value) || 0;
+            const acc = await St.ensureAccount(sel, { name: p.name, last4: p.info.last4, currency, area, note: p.info.type });
+            const r = await St.importTxns(p.txns.map((t) => ({ ...t, account: acc.id })), { account: acc.id });
+            if (p.cl) await St.setAccountBalance(acc.id, p.cl.balance, p.cl.date);
+            total += St.S.data.assets.find((a) => a.id === acc.id).value;
+            html += `<h3>🏦 ${esc(acc.name)} — ${sym(St.S.data.assets.find((a) => a.id === acc.id).value)}</h3><div class="alert green">✅ ${r.matched} mail-லயும் statement-லயும் ஒன்னு — ஒரே entry (✅ உறுதி)</div>
+            ${r.onlyMail.length ? `<div class="alert red">⚠️ ${r.onlyMail.length} mail-ல வந்தது, statement-ல இல்லை — சரி பாருங்க</div><table>${r.onlyMail.map(li).join('')}</table>` : ''}
+            ${r.onlyStmt.length ? `<div class="alert yellow">🏦 ${r.onlyStmt.length} statement-ல மட்டும் (mail வரல) — சேர்த்தாச்சு</div><table>${r.onlyStmt.slice(0, 30).map(li).join('')}</table>` : ''}
+            ${r.dup ? `<div class="muted small">${r.dup} ஏற்கனவே import ஆனது — மறுபடி சேர்க்கல</div>` : ''}`;
+          }
+          pendingStmt = null; await refresh();
+          sheet('🏦 Statement சரிபார்ப்பு', `<div class="row"><span class="grow"><b>இந்த accounts மொத்தம்</b></span><b class="${total < 0 ? 'neg' : 'pos'}">${sym(total)}</b></div>${html}`);
+        })}>✅ ${pendingStmt.length} account statement import பண்ணு</button>`;
     } catch (err) { out.innerHTML = `<div class="alert red">❌ ${esc(err.message)}</div>`; }
     e.target.value = '';
   }

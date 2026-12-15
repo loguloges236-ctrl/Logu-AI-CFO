@@ -312,6 +312,21 @@ export async function importTxns(txns, { account = 0 } = {}) {
 }
 function addDays(d, n) { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
 
+// account for a statement: chosen one, or one with the same last 4 digits, or a new one
+export async function ensureAccount(id, { name, last4, currency = 'INR', area = 'personal', note = '' }) {
+  let a = id ? S.data.assets.find((x) => x.id === id) : null;
+  if (!a && last4) a = S.data.assets.find((x) => x.last4 === last4);
+  if (a) { if (last4 && !a.last4) { a.last4 = last4; await save(['assets']); } if (/^Bank ••/.test(a.name) && name && !/^Bank ••/.test(name)) { a.name = name; await save(['assets']); } return a; }
+  const r = await add('assets', { name: name || 'Bank', area, kind: 'savings', value: 0, currency, last4: last4 || '', note });
+  return r.row;
+}
+// statement closing balance (can be minus for current / overdraft); newer mail "Avl Bal" can still update it later
+export async function setAccountBalance(id, balance, date) {
+  const a = S.data.assets.find((x) => x.id === id); if (!a) return;
+  if (a.bal_date && date && date < a.bal_date) return;
+  a.value = balance; a.bal_date = date || a.bal_date; await save(['assets']);
+}
+
 // ---------- encrypted backup (file stays encrypted; only your Face ID / password can open it) ----------
 export async function backupJson() {
   const rows = await api('/vault');

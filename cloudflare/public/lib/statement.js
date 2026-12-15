@@ -50,7 +50,7 @@ export function parseStatementRows(rows) {
     if (c.debit >= 0 || c.credit >= 0 || c.amount >= 0) { hi = i; col = c; break; }
   }
   if (!col) return [];
-  const out = [];
+  const out = []; out.headText = rows.slice(0, hi).map((r) => (r || []).join(' ')).join('\n');
   for (const r of rows.slice(hi + 1)) {
     if (!r) continue;
     const date = parseDate(r[col.date]); if (!date) continue;
@@ -65,7 +65,8 @@ export function parseStatementRows(rows) {
       amount = Math.abs(a); kind = /cr|credit|dep/.test(t) ? 'in' : /dr|debit|wd/.test(t) ? 'out' : a < 0 ? 'out' : 'in';
     }
     if (!amount) continue;
-    out.push({ date, desc: desc.slice(0, 120), amount: Math.round(amount * 100) / 100, kind });
+    const bal = col.balance >= 0 ? parseAmount(r[col.balance]) : null;
+    out.push({ date, desc: desc.slice(0, 120), amount: Math.round(amount * 100) / 100, kind, bal });
   }
   return out;
 }
@@ -80,18 +81,52 @@ export function parsePdfLines(lines) {
     if (/opening balance|balance b\/f|brought forward/i.test(line) && nums.length) { prevBal = nums[nums.length - 1]; continue; }
     const date = parseDate(line); if (!date) continue;
     if (nums.length < 2) continue;
-    const bal = nums[nums.length - 1];
+    let bal = nums[nums.length - 1]; if (/\d\s*\(?\s*dr\b\)?\s*$/i.test(line) && bal > 0) bal = -bal;
     const amt = Math.abs(nums[nums.length - 2]);
     let kind = null;
     if (prevBal !== null) { const d = Math.round((bal - prevBal) * 100) / 100; if (Math.abs(Math.abs(d) - amt) < 0.02) kind = d < 0 ? 'out' : 'in'; }
     if (!kind) kind = /\b(cr|credit|deposit|salary|refund)\b/i.test(line) ? 'in' : 'out';
     prevBal = bal;
     const desc = line.replace(/^\S+\s+/, '').replace(NUM, '').replace(/\s+/g, ' ').trim();
-    if (amt > 0) out.push({ date, desc: desc.slice(0, 120), amount: amt, kind });
+    if (amt > 0) out.push({ date, desc: desc.replace(/\b(dr|cr)\b\.?$/i, '').trim().slice(0, 120), amount: amt, kind, bal });
   }
   return out;
 }
 
 export function toTxns(parsed, { area = 'personal', currency = 'INR' } = {}) {
   return parsed.map((p) => ({ date: p.date, area, kind: p.kind, amount: p.amount, currency, category: guessCategory(p.desc.toLowerCase()), note: p.desc }));
+}
+
+// ---------- which account is this statement, and what is its closing balance ----------
+const ACCNO = /(?:a\/?c|acct|account)\s*(?:no|number|num|#)?\s*\.?\s*[:\-]?\s*([X*x•\d][X*x•\d\s-]{3,24}\d{4})\b/i;
+export function accountInfo(headText) {
+  const t = String(headText || '');
+  let last4 = '';
+  const m = ACCNO.exec(t) || /\b[X*x•]{2,}\s*-?\s*(\d{4})\b/.exec(t);
+  if (m) last4 = m[1].replace(/\D/g, '').slice(-4);
+  const type = /\bNRO\b/i.test(t) ? 'NRO' : /\bNRE\b/i.test(t) ? 'NRE' : /\b(current\s*(a\/?c|account|acct)|CA\s*-|ca\s+account|\bCC\s*a\/c|overdraft|\bOD\b)/i.test(t) ? 'Current' : /\bsavings?\b|\bSB\s*a\/?c\b/i.test(t) ? 'Savings' : /\bcurrent\b/i.test(t) ? 'Current' : '';
+  const bank = (/\b(HDFC|ICICI|SBI|State Bank of India|Axis|Kotak|IndusInd|Federal|Canara|Indian Overseas|Indian Bank|Bank of Baroda|Punjab National|Union Bank|IDFC|Yes Bank|South Indian|Karur Vysya|City Union|Tamilnad Mercantile|KVB|TMB|CUB|IOB|BOB|PNB)\b/i.exec(t) || [])[1] || '';
+  let closing = null; const cm = /closing\s*(?:available\s*)?balance[^0-9\-]{0,25}(-?[\d,]+\.\d{2})\s*(dr|cr)?/i.exec(t);
+  if (cm) { closing = parseAmount(cm[1]); if (/dr/i.test(cm[2] || '') && closing > 0) closing = -closing; }
+  return { last4, type, bank: bank.toUpperCase().replace('STATE BANK OF INDIA', 'SBI'), closing };
+}
+// closing balance = balance on the newest row (statements may be newest-first or oldest-first)
+export function closingFromRows(rows) {
+  const b = rows.filter((r) => r.bal !== null && r.bal !== undefined && !isNaN(r.bal)); if (!b.length) return null;
+  const asc = b[0].date <= b[b.length - 1].date;
+  const last = asc ? b[b.length - 1] : b[0];
+  return { balance: last.bal, date: last.date };
+}
+// one PDF may hold several accounts: split the text lines where a new account number starts
+export function splitByAccount(lines) {
+  const parts = []; let cur = { head: [], lines: [], last4: '' };
+  for (const l of lines) {
+    const m = ACCNO.exec(l); const l4 = m ? m[1].replace(/\D/g, '').slice(-4) : '';
+    if (l4 && cur.last4 && l4 !== cur.last4 && cur.lines.some((x) => parseDate(x))) { parts.push(cur); cur = { head: [], lines: [], last4: '' }; }
+    if (l4 && !cur.last4) cur.last4 = l4;
+    if (!cur.lines.some((x) => parseDate(x)) && !parseDate(l)) cur.head.push(l);
+    cur.lines.push(l);
+  }
+  parts.push(cur);
+  return parts.filter((p) => p.lines.length);
 }
