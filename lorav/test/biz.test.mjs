@@ -75,3 +75,13 @@ test('excel import guesses columns', () => {
   const cs = B.importRows([['Customer', 'Mobile', 'GSTIN', 'Type', 'Balance'], ['Abinaya Traders', 9000000001, '33abc', 'Retail', '4730']], 'customer');
   assert.equal(cs[0].type, 'retail'); assert.equal(cs[0].opening, 4730); assert.equal(cs[0].mobile, '9000000001'); assert.equal(cs[0].state_code, '33');
 });
+
+test('Lorav landed cost: items + transport + packing + printing + all GST; markup on landed', () => {
+  const r = B.landedCost([{ item: 'a', qty: 100, rate: 60, gst: 18 }], [{ name: 'Transport', amt: 500, gst: 18 }, { name: 'Packing', amt: 200, gst: 18 }, { name: 'Printing', amt: 300, gst: 18 }], { gstInCost: true });
+  assert.equal(r[0].landed, 82.6);
+  assert.deepEqual(B.chargeTotals([{ amt: 500, gst: 18 }, { amt: 200, gst: 5 }]), { amt: 700, gst: 100 });
+  assert.equal(B.lineMarkup({ qty: 50, rate: 10 }, 8).pct, 25);
+  assert.equal(B.lineMarkup({ qty: 1, rate: 118, gst: 18 }, 80, true).pct, 25);
+  assert.equal(B.lineMarkup({ qty: 1, rate: 100, disc: 10 }, 100).pct, -10);
+  assert.equal(B.profitPct(25, 125, 100, 'markup'), 25);
+});

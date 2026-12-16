@@ -41,16 +41,25 @@ export function billTotals(lines, { inter = false, inclusive = false, gstBill = 
 
 // ---------- landed cost: spread transport / loading / other charges over the purchase lines ----------
 // alloc: 'value' (by amount) | 'qty' (by pieces). itc=true: GST comes back as input credit, so it is NOT part of cost.
-export function landedCost(lines, charges = [], { alloc = 'value', itc = true } = {}) {
-  const extra = charges.reduce((s, c) => s + (Number(c.amt) || 0), 0);
+// gstInCost=true (Lorav's way): every GST paid — items, transport, packing, printing — is part of landed cost, credit or not.
+// charges: [{ name, amt, gst }] — gst is the % on that charge's bill.
+export function landedCost(lines, charges = [], { alloc = 'value', itc = true, gstInCost = false } = {}) {
+  const withGst = gstInCost || !itc;
+  const extra = charges.reduce((s, c) => { const a = Number(c.amt) || 0; return s + a + (withGst ? a * (Number(c.gst) || 0) / 100 : 0); }, 0);
   const base = lines.map((l) => ({ ...l, value: (Number(l.qty) || 0) * (Number(l.rate) || 0) }));
   const totVal = base.reduce((s, l) => s + l.value, 0); const totQty = base.reduce((s, l) => s + (Number(l.qty) || 0), 0);
   return base.map((l) => {
     const q = Number(l.qty) || 0; if (!q) return { ...l, landed: 0 };
     const share = alloc === 'qty' ? (totQty ? extra * q / totQty : 0) : (totVal ? extra * l.value / totVal : 0);
-    const gstPart = itc ? 0 : l.value * (Number(l.gst) || 0) / 100;
-    return { ...l, share: r2(share), landed: r2((l.value + share + gstPart) / q) };
+    const gstPart = withGst ? l.value * (Number(l.gst) || 0) / 100 : 0;
+    return { ...l, share: r2(share), gstPart: r2(gstPart), landed: r2((l.value + share + gstPart) / q) };
   });
+}
+export const chargeTotals = (charges = []) => charges.reduce((o, c) => { const a = Number(c.amt) || 0; o.amt = r2(o.amt + a); o.gst = r2(o.gst + a * (Number(c.gst) || 0) / 100); return o; }, { amt: 0, gst: 0 });
+// one bill line vs landed cost: price per piece without GST, and markup % over landed (landed × 0.25 = 25%)
+export function lineMarkup(l, cost, inclusive = false) {
+  const eff = (Number(l.rate) || 0) * (1 - (Number(l.disc) || 0) / 100) / (inclusive ? 1 + (Number(l.gst) || 0) / 100 : 1);
+  return { eff: r2(eff), pct: cost > 0 ? r2((eff - cost) / cost * 100) : null, profit: cost > 0 ? r2((eff - cost) * (Number(l.qty) || 0)) : null };
 }
 // moving average cost after a purchase
 export const avgCost = (oldQty, oldCost, inQty, inCost) => { const q = Math.max(0, oldQty) + inQty; return q > 0 ? r2((Math.max(0, oldQty) * (oldCost || inCost) + inQty * inCost) / q) : inCost; };
