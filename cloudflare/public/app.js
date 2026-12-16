@@ -282,15 +282,21 @@ async function plan() {
 }
 
 // ---------- BUSINESS (Feature 2b) ----------
+// Lorav CFO (the shop app) lives inside Business: owner uses it here, staff use their own APK. Separate login + separate encrypted data.
+const LORAV_URL = location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'http://localhost:8788' : 'https://lorav-cfo.82gpj92hfn.workers.dev';
+let BIZV = 'lorav';
 async function business() {
+  const seg = `<div class="seg" style="margin-bottom:10px"><button class="${BIZV === 'lorav' ? '' : 'sec'}" ${act(() => { BIZV = 'lorav'; render(); })}>🏪 Lorav CFO</button><button class="${BIZV === 'own' ? '' : 'sec'}" ${act(() => { BIZV = 'own'; render(); })}>📊 Summary</button></div>`;
+  if (BIZV === 'lorav') return seg + `<iframe id="loravf" src="${LORAV_URL}/" title="Lorav CFO" allow="publickey-credentials-get *; publickey-credentials-create *; clipboard-write; camera" style="width:100%;height:calc(100vh - 210px);border:0;border-radius:14px;background:#0b1220"></iframe><div class="muted small" style="margin-top:6px">Lorav-க்கு தனி login. Staff Android APK-ல use பண்ணுவாங்க. <a href="${LORAV_URL}/" target="_blank" rel="noopener">தனியா திற ↗</a></div>`;
+  return seg + await businessOwn();
+}
+async function businessOwn() {
   const [items, dues, moves] = await Promise.all([list('items'), list('dues'), list('stock_moves')]);
   const st = O.stock; const re = st.filter((s) => s.reorder); const names = Object.fromEntries(items.map((i) => [i.id, i.name]));
   const lv = St.S.data.meta.lorav;
   const lorav = lv ? `<h2>🏪 Lorav (${lv.date})</h2><div class="card"><div class="grid3"><div class="stat"><div class="l">இன்னைக்கு sale</div><div class="v">₹${fmt(lv.sales_today)}</div></div><div class="stat"><div class="l">Collection</div><div class="v pos">₹${fmt(lv.coll_today)}</div></div><div class="stat"><div class="l">Profit</div><div class="v pos">₹${fmt(lv.profit_today)}</div></div></div>
   <div class="row"><span class="grow">இந்த மாசம் sale / profit</span><b>₹${fmt(lv.month_sales)} / ₹${fmt(lv.month_profit)}</b></div><div class="row"><span class="grow">Cash + Bank</span><b>₹${fmt(lv.cash + lv.bank)}</b></div><div class="row"><span class="grow">Stock (landed)</span><b>₹${fmt(lv.stock_value)}</b></div><div class="row"><span class="grow">வர வேண்டியது / கொடுக்க வேண்டியது</span><b>₹${fmt(lv.receivable)} / ₹${fmt(lv.payable)}</b></div></div>` : '';
-  const lurl = 'https://lorav-cfo.82gpj92hfn.workers.dev';
-  const lbtn = `<a class="btn" style="display:flex;align-items:center;gap:10px;text-decoration:none;margin-bottom:10px" href="${esc(lurl)}" target="_blank" rel="noopener"><img src="${esc(lurl)}/icon-192.png" alt="" style="width:34px;height:34px;border-radius:8px"><span class="grow"><b>Lorav CFO திற</b><div class="small">Billing, stock, staff — தனி login</div></span>↗</a>`;
-  return lbtn + lorav + `<div class="grid3"><div class="stat"><div class="l">Stock மதிப்பு</div><div class="v">${money(O.stock_value)}</div></div><div class="stat"><div class="l">வரவேண்டியது</div><div class="v pos">${money(O.dues.receivable)}</div></div><div class="stat"><div class="l">கொடுக்கணும்</div><div class="v neg">${money(O.dues.payable)}</div></div></div>
+  return lorav + `<div class="grid3"><div class="stat"><div class="l">Stock மதிப்பு</div><div class="v">${money(O.stock_value)}</div></div><div class="stat"><div class="l">வரவேண்டியது</div><div class="v pos">${money(O.dues.receivable)}</div></div><div class="stat"><div class="l">கொடுக்கணும்</div><div class="v neg">${money(O.dues.payable)}</div></div></div>
   <h2>வாங்க வேண்டிய stock</h2><div class="card">${re.length ? re.map((s) => `<div class="row"><div class="grow"><b>${esc(s.name)}</b><div class="muted small">இருப்பு ${s.qty} ${esc(s.unit)}${s.days_cover !== null ? ' • ' + s.days_cover + ' நாள் வரும்' : ''} • நாளுக்கு ${s.daily_sales} விற்பனை${s.best_supplier ? ` • குறைந்த rate: ${esc(s.best_supplier.party)} ₹${s.best_supplier.last_rate}` : ''}</div></div><b>${s.suggest_qty} ${esc(s.unit)}</b></div>`).join('') : '<div class="muted">எல்லாம் போதுமான அளவு இருக்கு ✅</div>'}
   <div class="muted small">வாங்குறதுக்கு முன்னாடி chat-ல "₹50000 stock வாங்கலாமா?" கேளுங்க — cash flow check பண்ணும்.</div></div>
   <details class="card" open><summary>➕ வாங்கினது / வித்தது</summary>${items.length ? form([{ k: 'item_id', label: 'Item', type: 'select', opts: items.map((i) => [i.id, i.name]) }, { k: 'kind', label: 'வகை', type: 'select', opts: [['sell', 'விற்பனை'], ['buy', 'வாங்கினது'], ['adjust', 'Adjust (+/-)']] }, { k: 'qty', label: 'எண்ணிக்கை', type: 'number', req: true }, { k: 'rate', label: 'Rate ₹ (ஒன்றுக்கு)', type: 'number' }, { k: 'party', label: 'Client / Supplier' }, { k: 'date', label: 'Date', type: 'date' }], saveTo('stock_moves')) : '<div class="muted">முதல்ல item சேர்க்கணும்</div>'}</details>
