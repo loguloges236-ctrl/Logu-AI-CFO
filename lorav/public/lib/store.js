@@ -245,3 +245,8 @@ export async function getFilePart(id, part) {
   return Z.openBytes(S.keys.ops, blob);
 }
 export async function deleteFile(id) { await api('/files', { method: 'PUT', body: { id, part: 0, del: true } }); }
+export async function removeMany(kind, ids) {
+  const recs = []; const locals = [];
+  for (const id of ids) { const cur = S.db[kind].find((x) => x.id === id); if (!cur) continue; recs.push({ id, kind, ver: cur._ver, del: true }); locals.push({ kind, id, del: true }); }
+  for (let i = 0; i < recs.length; i += 100) await pushRecs(recs.slice(i, i + 100), locals.slice(i, i + 100));
+}

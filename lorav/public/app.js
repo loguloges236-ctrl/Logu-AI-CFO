@@ -28,7 +28,8 @@ function sheet(title, html) { const ex = $('#sheet'); if (ex) { ex.querySelector
 function closeSheet() { try { $('#sheet')?.remove(); } catch { /* already gone */ } if (PUR && !$('#sheet')) PUR = PUR; }
 document.addEventListener('click', async (e) => {
   const el = e.target.closest('[data-act]'); if (!el || !acts[el.dataset.act]) return; e.preventDefault();
-  try { await acts[el.dataset.act](el); } catch (err) { if (err.message !== 'login') toast('❌ ' + err.message); }
+  if (el.dataset.busy) return; el.dataset.busy = '1'; el.style.opacity = '.55'; // one tap = one action, even on a slow net
+  try { await acts[el.dataset.act](el); } catch (err) { if (err.message !== 'login') toast('❌ ' + err.message); } finally { delete el.dataset.busy; el.style.opacity = ''; }
 });
 document.addEventListener('submit', async (e) => {
   const fm = e.target.closest('form[data-form]'); if (!fm) return; e.preventDefault();
@@ -318,8 +319,23 @@ function showReceipt(id) {
 
 // ---------- STOCK ----------
 const itemRows = () => { const st = B.stockOf(D()); const q = (Q.item || '').toLowerCase(); const cs = costs(); return D().item.filter((i) => !q || [i.name, i.hsn, i.barcode, i.cat].some((x) => String(x || '').toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name)).map((i) => `<div class="row" ${act(() => itemSheet(i))}><div class="grow"><div class="t">${esc(i.name)}</div><div class="muted small">${prices() ? `₹${f(B.rateFor(i, 'retail'))} retail • ₹${f(B.rateFor(i, 'dealer'))} dealer` : esc(i.cat || '')}${money() && cs[i.id] ? ` • landed ₹${f2(cs[i.id])}` : ''}</div></div><b class="${Number(i.min) > 0 && (st[i.id] || 0) <= Number(i.min) ? 'neg' : ''}">${f(st[i.id] || 0)}</b><span class="muted small">${esc(i.unit || 'pcs')}</span></div>`).join('') || '<div class="muted">Item இல்லை</div>'; };
+// same item name more than once (e.g. an import tapped twice): keep one, remove the unused copies after the owner ticks them
+function dupGroups() { const m = new Map(); for (const it of D().item) { const k = normName(it.name); if (!m.has(k)) m.set(k, []); m.get(k).push(it); } return [...m.values()].filter((g) => g.length > 1); }
+function usedItemIds() {
+  const u = new Set(); const d = D(); for (const b of [...d.bill, ...(d.purchase || [])]) for (const l of b.lines || []) if (l.item) u.add(l.item);
+  for (const k of ['stockmove', 'stockcount', 'itemcost']) for (const r of d[k] || []) if (r.item) u.add(r.item);
+  for (const it of d.item) if (Number(it.opening) || (it.aliases || []).length) u.add(it.id); return u;
+}
+function dupSheet() {
+  const used = usedItemIds(); const rows = [];
+  const html = dupGroups().map((g) => { const keep = g.find((x) => used.has(x.id)) || g[0];
+    return `<div class="line"><b>${esc(g[0].name)}</b> <span class="small muted">× ${g.length}</span>${g.filter((x) => x.id !== keep.id).map((x) => { const k = rows.push(x) - 1; return used.has(x.id) ? `<div class="small muted">• ஒரு copy bill / purchase / stock-ல use ஆகியிருக்கு — நீக்க முடியாது</div>` : `<label class="row small" style="gap:8px"><input type="checkbox" class="dpck" data-k="${k}"><span class="grow">Copy நீக்கு</span></label>`; }).join('')}<div class="small pos">✅ ஒன்னு வெச்சுக்கும்</div></div>`; }).join('');
+  sheet('🧹 Duplicate items', `<p class="small muted">ஒவ்வொரு பெயருக்கும் ஒன்னு வெச்சுக்கும். நீக்க வேண்டியதை ✔ tick பண்ணுங்க.</p>${tickBar('dpck')}${html}
+  <button style="width:100%;margin-top:8px" ${act(async () => { const ids = ticked('dpck').map((k) => rows[k].id); if (!ids.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); await St.removeMany('item', ids); closeSheet(); toast(`✅ ${ids.length} duplicate நீக்கியாச்சு`); render(); })}>🗑️ Tick பண்ணின <span class="dpck-n">0</span> நீக்கு</button>`);
+}
 function stockPage() {
   return `<div class="grid2" style="margin-bottom:10px">${can('item') ? `<button ${act(() => itemSheet(null))}>➕ புது Item</button>` : ''}${can('stockmove') ? `<button class="sec" ${act(() => stockSheet())}>📦 Stock உள்ள / வெளிய</button>` : ''}${can('stockcount') ? `<button class="sec" ${act(() => countSheet())}>🔢 Stock எண்ணி போடு</button>` : ''}${can('item') ? `<button class="sec" ${act(() => importPick('item'))}>📥 Excel / PDF import</button>` : ''}<button class="sec" ${act(labelsSheet)}>🏷️ QR labels</button></div>
+  ${can('item') && dupGroups().length ? `<div class="alert yellow" ${act(dupSheet)} style="margin-bottom:8px">🟡 ${dupGroups().reduce((n, g) => n + g.length - 1, 0)} items ஒரே பெயர்ல திரும்ப திரும்ப இருக்கு — <b>🧹 சரி பண்ணு</b></div>` : ''}
   <input id="itemq" type="search" placeholder="🔍 item / HSN / barcode" value="${esc(Q.item || '')}" style="margin-bottom:8px"><div class="card" id="itemlist2">${itemRows()}</div>
   ${D().stockcount.length && isAdmin(R()) ? `<h2>🔢 Stock count (கவனிக்க)</h2><div class="card">${D().stockcount.filter((c) => !c.applied).map((c) => { const st = B.stockOf(D()); const it = itemOf(c.item); const diff = Number(c.qty) - (st[c.item] || 0); return `<div class="row"><span class="grow">${esc(it?.name || '?')} • எண்ணினது ${c.qty} • app ${f(st[c.item] || 0)} <span class="${diff ? 'neg' : 'pos'}">(${diff > 0 ? '+' : ''}${f(diff)})</span><div class="muted small">${esc(c.created_by || '')} • ${c.date}</div></span>${diff ? `<button class="sec" ${act(async () => { await saveRec('stockmove', { date: B.today(), item: c.item, qty: diff, why: 'count', note: 'Stock count adjust' }); await saveRec('stockcount', { ...c, applied: true }); render(); })}>Apply</button>` : ''}</div>`; }).join('') || '<div class="muted">எல்லாம் சரி</div>'}</div>` : ''}`;
 }
@@ -553,13 +569,14 @@ async function importFile(file, what) {
 const ticked = (cls) => [...document.querySelectorAll('input.' + cls)].filter((c) => c.checked).map((c) => +c.dataset.k);
 const tickCount = (cls) => document.querySelectorAll('.' + cls + '-n').forEach((e) => { e.textContent = ticked(cls).length; });
 const tickBar = (cls) => `<div style="display:flex;gap:6px;margin:6px 0"><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = true; }); tickCount(cls); })}>☑️ எல்லாம் tick</button><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = false; }); tickCount(cls); })}>⬜ எல்லாம் எடு</button><span class="small muted" style="align-self:center">✔ <b class="${cls}-n">0</b></span></div>`;
-document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox' && (c.classList.contains('imck') || c.classList.contains('ivck'))) tickCount(c.classList.contains('imck') ? 'imck' : 'ivck'); });
+document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'ivck', 'dpck']) if (c.classList.contains(k)) tickCount(k); });
 function importPreview(rows, what) {
   const list = B.importRows(rows, what); const have = new Set(D()[what].map((x) => x.name.toLowerCase())); const fresh = list.filter((x) => !have.has(x.name.toLowerCase()));
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
   sheet('📥 Import', `<p>${list.length} ${what === 'item' ? 'items' : 'customers'} கிடைச்சது • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length} (மாத்தாது)</p><p class="small muted">பார்த்து சரியானதை மட்டும் ✔ tick பண்ணுங்க. Tick பண்ணினது மட்டும் தான் சேரும்.</p>${tickBar('imck')}
   <div class="card">${fresh.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="imck" data-k="${k}"><span class="grow">${esc(x.name)}${x.cat ? ` <span class="muted">• ${esc(x.cat)}</span>` : ''}</span><span>${what === 'item' ? `₹${f(x.rate.retail || x.mrp)}${x.opening ? ' • stock ' + f(x.opening) : ''}` : `${esc(x.mobile)}${x.opening ? ' • ₹' + f(x.opening) : ''}`}</span></label>`).join('')}</div>
-  <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('imck'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); const objs = pick.map((k) => fresh[k]).map((x) => { const { cost, ...rest } = x; return { ...rest, id: St.newId(), _cost: cost }; });
+  <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('imck'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); const now = new Set(D()[what].map((x) => normName(x.name))); const objs = pick.map((k) => fresh[k]).filter((x) => { const n = normName(x.name); if (now.has(n)) return false; now.add(n); return true; }).map((x) => { const { cost, ...rest } = x; return { ...rest, id: St.newId(), _cost: cost }; });
+    if (!objs.length) throw new Error('இவை எல்லாம் ஏற்கனவே இருக்கு');
     await St.saveMany(what, objs.map(({ _cost, ...o }) => (prices() ? o : { ...o, rate: undefined, mrp: undefined })));
     if (what === 'item' && money()) { const cs = objs.filter((o) => o._cost > 0).map((o) => ({ id: 'cost-' + o.id, item: o.id, cost: o._cost, date: B.today(), how: 'import' })); if (cs.length) await St.saveMany('itemcost', cs); }
     closeSheet(); toast(`✅ ${objs.length} சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை சேர் (<span class="imck-n">0</span>)</button>`);
