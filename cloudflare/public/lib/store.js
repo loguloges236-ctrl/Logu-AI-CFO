@@ -228,7 +228,15 @@ export function payDebt(debt, amountInr) {
 }
 
 // ---------- inbox: SMS + Dhan sealed by server to our public key ----------
+// one time: mail entries that came after the account's last bank balance but never moved it (before the fix above)
+function fixMailBalances() {
+  if (S.data.meta.balfix1) return []; const dirty = ['meta']; S.data.meta.balfix1 = 1;
+  for (const t of S.data.txns) { if (!['mail', 'sms'].includes(t.source) || !t.account || t.bal_adj) continue; const a = S.data.assets.find((x) => x.id === t.account);
+    if (!a || !a.bal_date || !(t.date > a.bal_date)) continue; a.value = Math.round((a.value + (t.kind === 'in' ? t.amount : -t.amount)) * 100) / 100; t.bal_adj = a.id; dirty.push('assets', 'txns'); }
+  return dirty;
+}
 export async function processInbox() {
+  const fx = fixMailBalances(); if (fx.length) await save([...new Set(fx)]);
   const items = await api('/inbox'); if (!items.length) return 0;
   const dirty = []; const done = []; let n = 0;
   for (const it of items) {
@@ -248,7 +256,10 @@ export async function processInbox() {
             dirty.push('assets');
           }
           const debt = s.kind === 'out' ? matchDebt(s, v.text) : null;
-          const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ext: key, ext2: tkey, last4: s.last4 || '' } }); dirty.push(...r.dirty); n++;
+          // mail without "Avl Bal": move the account by the amount itself (only for mails newer than the last balance the bank gave)
+          let balAdj = null;
+          if (acc && (s.balance === null || s.balance === undefined) && (!acc.bal_date || !v.date || v.date > acc.bal_date)) { acc.value = Math.round((acc.value + (s.kind === 'in' ? s.amount : -s.amount)) * 100) / 100; balAdj = acc.id; dirty.push('assets'); }
+          const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ...(balAdj ? { bal_adj: balAdj } : {}), ext: key, ext2: tkey, last4: s.last4 || '' } }); dirty.push(...r.dirty); n++;
           if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
           if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) { acc.value = s.balance; acc.bal_date = v.date || acc.bal_date; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
         } else {
