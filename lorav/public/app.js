@@ -4,6 +4,8 @@ import * as B from './lib/biz.js';
 import { ROLES, KINDS, canWrite, seesMoney, seesPrices, isAdmin } from './lib/roles.js';
 import { reply as chatReply } from './lib/chat.js';
 import qrcode from './vendor/qrcode.mjs';
+import { pdfTable, parseInvoice, matchItem, reconcile, detectDoc } from './lib/pdfin.js';
+import { parsePdfLines, parseStatementRows, closingFromRows } from './lib/statement.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -88,7 +90,7 @@ function start() {
   TAB = (location.hash || '#home').slice(1).split('/')[0]; if (!TABS().some(([k]) => k === TAB) && !['users', 'approvals'].includes(TAB)) TAB = 'home';
   $('#app').innerHTML = `<header><img src="/apple-touch-icon.png" alt=""><h1>${esc(setting().business || 'LORAV')} <span class="pill">${esc(R().map((r) => ROLES[r]?.label).join(', '))}</span></h1><span id="net" class="small"></span><button ${act(async () => { await St.sync(); render(); toast('Updated'); })}>↻</button></header>
   <main id="main"></main><button id="chatbtn">💬</button>
-  <div id="chat"><header><h1>Lorav Chat</h1><button ${act(() => $('#chat').classList.remove('on'))}>மூடு</button></header><div class="msgs" id="msgs"><div class="m bot">வணக்கம் ${esc(me().name)} 🙏 "help" type பண்ணுங்க.</div></div><form id="chatf"><input id="chatin" placeholder='"Abinaya 9W bulb 50 bill"' autocomplete="off"><button>➤</button></form></div>
+  <div id="chat"><header><h1>Lorav Chat</h1><button ${act(() => $('#chat').classList.remove('on'))}>மூடு</button></header><div class="msgs" id="msgs"><div class="m bot">வணக்கம் ${esc(me().name)} 🙏 "help" type பண்ணுங்க.</div></div><form id="chatf"><button type="button" class="sec" ${act(chatFile)} title="PDF / Excel">📎</button><input id="chatin" placeholder='"Abinaya 9W bulb 50 bill"' autocomplete="off"><button>➤</button></form></div>
   <nav>${TABS().map(([k, i, l]) => `<a href="#${k}" data-tab="${k}"><b>${i}</b>${l}</a>`).join('')}</nav><div id="printarea"></div>`;
   $('#chatbtn').onclick = () => $('#chat').classList.add('on');
   $('#chatf').onsubmit = onChat;
@@ -161,7 +163,7 @@ function billPage() {
   if (sub === 'new' || BILL) { if (!BILL) newBill(); return billEditor(); }
   const q = (Q.bill || '').toLowerCase();
   const list = [...D().bill].sort(byDate).filter((b) => !q || [b.no, b.cust_name, b.date, String(b.total)].some((x) => String(x || '').toLowerCase().includes(q)));
-  return `<a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px" href="#bill/new">➕ புது Bill</a>
+  return `<a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px" href="#bill/new">➕ புது Bill</a>${can('bill') ? `<button class="sec" style="width:100%;margin-bottom:10px" ${act(() => pickFile('.pdf,application/pdf', (fl) => invoiceFromPdf(fl, 'sale')))}>📄 Sales invoice PDF-ல இருந்து</button>` : ''}
   <input id="billq" type="search" placeholder="🔍 bill no / customer / தேதி / தொகை" value="${esc(Q.bill || '')}" style="margin-bottom:8px">
   <div class="card" id="billlist">${list.slice(0, Q.billAll ? 500 : 20).map(billRow).join('') || '<div class="muted">இல்லை</div>'}${list.length > 20 && !Q.billAll ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => { Q.billAll = 1; render(); })}>📋 View all (${list.length})</button>` : ''}</div>`;
 }
@@ -295,7 +297,7 @@ function showReceipt(id) {
 // ---------- STOCK ----------
 const itemRows = () => { const st = B.stockOf(D()); const q = (Q.item || '').toLowerCase(); const cs = costs(); return D().item.filter((i) => !q || [i.name, i.hsn, i.barcode, i.cat].some((x) => String(x || '').toLowerCase().includes(q))).sort((a, b) => a.name.localeCompare(b.name)).map((i) => `<div class="row" ${act(() => itemSheet(i))}><div class="grow"><div class="t">${esc(i.name)}</div><div class="muted small">${prices() ? `₹${f(B.rateFor(i, 'retail'))} retail • ₹${f(B.rateFor(i, 'dealer'))} dealer` : esc(i.cat || '')}${money() && cs[i.id] ? ` • landed ₹${f2(cs[i.id])}` : ''}</div></div><b class="${Number(i.min) > 0 && (st[i.id] || 0) <= Number(i.min) ? 'neg' : ''}">${f(st[i.id] || 0)}</b><span class="muted small">${esc(i.unit || 'pcs')}</span></div>`).join('') || '<div class="muted">Item இல்லை</div>'; };
 function stockPage() {
-  return `<div class="grid2" style="margin-bottom:10px">${can('item') ? `<button ${act(() => itemSheet(null))}>➕ புது Item</button>` : ''}${can('stockmove') ? `<button class="sec" ${act(() => stockSheet())}>📦 Stock உள்ள / வெளிய</button>` : ''}${can('stockcount') ? `<button class="sec" ${act(() => countSheet())}>🔢 Stock எண்ணி போடு</button>` : ''}${can('item') ? `<button class="sec" ${act(() => importPick('item'))}>📥 Excel import</button>` : ''}<button class="sec" ${act(labelsSheet)}>🏷️ QR labels</button></div>
+  return `<div class="grid2" style="margin-bottom:10px">${can('item') ? `<button ${act(() => itemSheet(null))}>➕ புது Item</button>` : ''}${can('stockmove') ? `<button class="sec" ${act(() => stockSheet())}>📦 Stock உள்ள / வெளிய</button>` : ''}${can('stockcount') ? `<button class="sec" ${act(() => countSheet())}>🔢 Stock எண்ணி போடு</button>` : ''}${can('item') ? `<button class="sec" ${act(() => importPick('item'))}>📥 Excel / PDF import</button>` : ''}<button class="sec" ${act(labelsSheet)}>🏷️ QR labels</button></div>
   <input id="itemq" type="search" placeholder="🔍 item / HSN / barcode" value="${esc(Q.item || '')}" style="margin-bottom:8px"><div class="card" id="itemlist2">${itemRows()}</div>
   ${D().stockcount.length && isAdmin(R()) ? `<h2>🔢 Stock count (கவனிக்க)</h2><div class="card">${D().stockcount.filter((c) => !c.applied).map((c) => { const st = B.stockOf(D()); const it = itemOf(c.item); const diff = Number(c.qty) - (st[c.item] || 0); return `<div class="row"><span class="grow">${esc(it?.name || '?')} • எண்ணினது ${c.qty} • app ${f(st[c.item] || 0)} <span class="${diff ? 'neg' : 'pos'}">(${diff > 0 ? '+' : ''}${f(diff)})</span><div class="muted small">${esc(c.created_by || '')} • ${c.date}</div></span>${diff ? `<button class="sec" ${act(async () => { await saveRec('stockmove', { date: B.today(), item: c.item, qty: diff, why: 'count', note: 'Stock count adjust' }); await saveRec('stockcount', { ...c, applied: true }); render(); })}>Apply</button>` : ''}</div>`; }).join('') || '<div class="muted">எல்லாம் சரி</div>'}</div>` : ''}`;
 }
@@ -331,7 +333,7 @@ function countSheet() {
 const partyRows = () => { const bal = B.customerBalances(D()); const q = (Q.party || '').toLowerCase(); return D().customer.filter((c) => !q || [c.name, c.mobile, c.area, c.gstin].some((x) => String(x || '').toLowerCase().includes(q))).sort((a, b) => (bal[b.id] || 0) - (bal[a.id] || 0)).map((c) => `<a class="row" style="color:inherit;text-decoration:none" href="#party/${c.id}"><div class="grow"><div class="t">${esc(c.name)}</div><div class="muted small">${esc(B.CUST_TYPES[c.type] || '')} ${esc(c.mobile || '')} ${esc(c.area || '')}</div></div><b class="${(bal[c.id] || 0) > 0 ? 'neg' : ''}">₹${f(bal[c.id] || 0)}</b></a>`).join('') || '<div class="muted">இல்லை</div>'; };
 function partyPage() {
   const id = location.hash.split('/')[1]; if (id) return customerView(id);
-  return `${can('customer') ? `<div class="grid2" style="margin-bottom:10px"><button ${act(() => customerSheet(null))}>➕ புது Customer</button><button class="sec" ${act(() => importPick('customer'))}>📥 Excel import</button></div>` : ''}<input id="partyq" type="search" placeholder="🔍 பெயர் / mobile / area" value="${esc(Q.party || '')}" style="margin-bottom:8px"><div class="card" id="partylist">${partyRows()}</div>`;
+  return `${can('customer') ? `<div class="grid2" style="margin-bottom:10px"><button ${act(() => customerSheet(null))}>➕ புது Customer</button><button class="sec" ${act(() => importPick('customer'))}>📥 Excel / PDF import</button></div>` : ''}<input id="partyq" type="search" placeholder="🔍 பெயர் / mobile / area" value="${esc(Q.party || '')}" style="margin-bottom:8px"><div class="card" id="partylist">${partyRows()}</div>`;
 }
 function customerView(id) {
   const c = custOf(id); if (!c) return '<div class="muted">இல்லை</div>';
@@ -361,7 +363,7 @@ function purchaseSheet() {
   PUR = PUR || { lines: [], charges: [{ name: 'Transport', amt: '' }, { name: 'Loading / unloading', amt: '' }], alloc: 'value', itc: true, supplier: '', gstin: '', date: B.today(), bill_no: '', paid: '', mode: 'cash' };
   const lc = B.landedCost(PUR.lines, PUR.charges, { alloc: PUR.alloc, itc: PUR.itc }); const st = B.stockOf(D()); const cs = costs();
   const tot = B.billTotals(PUR.lines, {}); const extra = PUR.charges.reduce((s, c) => s + (Number(c.amt) || 0), 0);
-  sheet('🚚 Purchase (landed cost)', `<div class="grid2"><input id="psup" list="suplist" placeholder="Supplier" value="${esc(PUR.supplier)}"><datalist id="suplist">${D().supplier.map((s) => `<option value="${esc(s.name)}">`).join('')}</datalist><input id="pbill" placeholder="Supplier bill no" value="${esc(PUR.bill_no)}"></div><input id="pgstin" placeholder="Supplier GSTIN (input credit-க்கு)" value="${esc(PUR.gstin || D().supplier.find((x) => x.name.toLowerCase() === PUR.supplier.trim().toLowerCase())?.gstin || '')}" style="margin-top:8px">
+  sheet('🚚 Purchase (landed cost)', `<button class="sec" style="width:100%;margin-bottom:8px" ${act(() => pickFile('.pdf,application/pdf', (fl) => invoiceFromPdf(fl, 'purchase')))}>📄 Supplier bill PDF-ல இருந்து எடு</button><div class="grid2"><input id="psup" list="suplist" placeholder="Supplier" value="${esc(PUR.supplier)}"><datalist id="suplist">${D().supplier.map((s) => `<option value="${esc(s.name)}">`).join('')}</datalist><input id="pbill" placeholder="Supplier bill no" value="${esc(PUR.bill_no)}"></div><input id="pgstin" placeholder="Supplier GSTIN (input credit-க்கு)" value="${esc(PUR.gstin || D().supplier.find((x) => x.name.toLowerCase() === PUR.supplier.trim().toLowerCase())?.gstin || '')}" style="margin-top:8px">
   <input id="pitem" list="itemlist3" placeholder="➕ Item சேர்க்க" style="margin-top:8px"><datalist id="itemlist3">${D().item.map((i) => `<option value="${esc(i.name)}">`).join('')}</datalist>
   ${lc.map((l, i) => `<div class="line"><div class="top"><span class="grow">${esc(l.name)}</span><button class="x" ${act(() => { PUR.lines.splice(i, 1); purchaseSheet(); })}>✕</button></div><div class="nums"><label>Qty<input data-p="${i}" data-k="qty" type="number" value="${esc(l.qty)}"></label><label>Rate (GST இல்லாம)<input data-p="${i}" data-k="rate" type="number" value="${esc(l.rate)}"></label><label>GST %<input data-p="${i}" data-k="gst" type="number" value="${esc(l.gst)}"></label></div>
   <div class="small">Landed: <b>₹${f2(l.landed)}</b> / ${esc(l.unit || 'pcs')}${l.share ? ` (charges ₹${f2(l.share)})` : ''}${cs[l.item] ? ` • பழைய avg ₹${f2(cs[l.item])}` : ''}</div></div>`).join('')}
@@ -463,7 +465,7 @@ function supplierView(x) {
 // ---------- cash & bank ----------
 function cashSheet() {
   const s = setting(); const cb = B.cashBook(D(), s); const nm = Object.fromEntries(cb.banks.map((b) => [b.id, b.name]));
-  sheet('🏦 Cash & Bank', `${cb.banks.map((b) => `<div class="row"><span class="grow">${esc(b.name)}</span><b class="${cb.bal[b.id] < 0 ? 'neg' : ''}">₹${f(cb.bal[b.id] || 0)}</b></div>`).join('')}<div class="row"><b class="grow">மொத்தம்</b><b>₹${f(Object.values(cb.bal).reduce((a, b) => a + b, 0))}</b></div>
+  sheet('🏦 Cash & Bank', `<button class="sec" style="width:100%;margin-bottom:8px" ${act(stmtSheet)}>📄 Bank statement match (PDF / Excel)</button>${cb.banks.map((b) => `<div class="row"><span class="grow">${esc(b.name)}</span><b class="${cb.bal[b.id] < 0 ? 'neg' : ''}">₹${f(cb.bal[b.id] || 0)}</b></div>`).join('')}<div class="row"><b class="grow">மொத்தம்</b><b>₹${f(Object.values(cb.bal).reduce((a, b) => a + b, 0))}</b></div>
   <h3>🔁 Transfer (cash → bank, bank → cash, owner எடுத்தது / போட்டது)</h3>${form([{ k: 'from', label: 'இருந்து', type: 'select', opts: [...cb.banks.map((b) => [b.id, b.name]), ['owner', 'Owner (நான் போட்டது)']] }, { k: 'to', label: 'க்கு', type: 'select', opts: [...cb.banks.map((b) => [b.id, b.name]), ['owner', 'Owner (நான் எடுத்தது)']], val: cb.banks[1]?.id }, { k: 'amount', label: 'தொகை ₹', type: 'number', req: true }, { k: 'date', label: 'தேதி', type: 'date' }, { k: 'note', label: 'Note', full: true }], async (d) => { if (d.from === d.to) throw new Error('ரெண்டும் ஒன்னா இருக்கு'); await saveRec('transfer', { from: d.from, to: d.to, amount: Number(d.amount), date: d.date, note: d.note || `${nm[d.from] || 'Owner'} → ${nm[d.to] || 'Owner'}` }); cashSheet(); })}
   ${isAdmin(R()) ? `<details><summary>⚙️ Bank accounts + opening balance</summary>${form([{ k: 'banks', label: 'Bank பெயர்கள் (comma போட்டு: SBI Current, AXIS)', val: (s.banks || []).map((b) => b.name).join(', '), full: true }, { k: 'cash_open', label: 'Cash opening ₹', type: 'number', val: s.opening?.cash || '' }, { k: 'bank_open', label: 'Bank opening ₹ (comma போட்டு, அதே வரிசையில)', val: (s.banks || []).map((b) => s.opening?.[b.id] || 0).join(', '), full: true }], async (d) => {
     const names = d.banks.split(',').map((x) => x.trim()).filter(Boolean); const banks = names.map((n) => ({ id: 'bk-' + n.toLowerCase().replace(/[^a-z0-9]+/g, '-'), name: n })); const ob = d.bank_open.split(',').map((x) => Number(x.trim()) || 0);
@@ -514,11 +516,12 @@ document.addEventListener('change', async (e) => {
 
 // ---------- Excel import, QR labels, camera scan ----------
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(sc); }); }
-function importPick(what) { const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xls,.csv'; i.onchange = () => i.files[0] && importFile(i.files[0], what).catch((e) => toast('❌ ' + e.message)); i.click(); }
+function importPick(what) { const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xls,.csv,.pdf,application/pdf'; i.onchange = () => i.files[0] && importFile(i.files[0], what).catch((e) => toast('❌ ' + e.message)); i.click(); }
 async function importFile(file, what) {
-  let rows;
-  if (/\.csv$/i.test(file.name)) rows = (await file.text()).split(/\r?\n/).map((l) => { const r = []; let fld = ''; let q = false; for (const c of l) { if (q) { if (c === '"') q = false; else fld += c; } else if (c === '"') q = true; else if (c === ',') { r.push(fld); fld = ''; } else fld += c; } r.push(fld); return r; });
-  else { await loadScript('/vendor/xlsx.full.min.js'); const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' }); rows = []; for (const sn of wb.SheetNames) { const r = window.XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' }); if (B.importRows(r, what).length > B.importRows(rows, what).length) rows = r; } }
+  const rows = isPdf(file) ? pdfTable(await pdfLines(file), what === 'item' ? /item|product|description|particulars|name/i : /party|customer|shop|dealer|client|name/i) : await sheetRows(file, (r) => B.importRows(r, what).length);
+  importPreview(rows, what);
+}
+function importPreview(rows, what) {
   const list = B.importRows(rows, what); const have = new Set(D()[what].map((x) => x.name.toLowerCase())); const fresh = list.filter((x) => !have.has(x.name.toLowerCase()));
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
   sheet('📥 Import', `<p>${list.length} ${what === 'item' ? 'items' : 'customers'} கிடைச்சது • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length} (மாத்தாது)</p><table>${fresh.slice(0, 15).map((x) => `<tr><td>${esc(x.name)}</td><td>${what === 'item' ? `₹${f(x.rate.retail || x.mrp)} • stock ${f(x.opening)}` : `${esc(x.mobile)} • ₹${f(x.opening)}`}</td></tr>`).join('')}</table>
@@ -527,6 +530,136 @@ async function importFile(file, what) {
     if (what === 'item' && money()) { const cs = objs.filter((o) => o._cost > 0).map((o) => ({ id: 'cost-' + o.id, item: o.id, cost: o._cost, date: B.today(), how: 'import' })); if (cs.length) await St.saveMany('itemcost', cs); }
     closeSheet(); toast(`✅ ${fresh.length} சேர்ந்தது`); render(); })}>✅ ${fresh.length} சேர்</button>`);
 }
+// ---------- PDF / Excel reading (on this phone only — the file never goes to the server) ----------
+const isPdf = (file) => /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+function pickFile(accept, fn) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => i.files[0] && fn(i.files[0]).catch((e) => toast('❌ ' + e.message)); i.click(); }
+function csvRows(text) { return text.split(/\r?\n/).map((l) => { const r = []; let fld = ''; let q = false; for (const c of l) { if (q) { if (c === '"') q = false; else fld += c; } else if (c === '"') q = true; else if (c === ',') { r.push(fld); fld = ''; } else fld += c; } r.push(fld); return r; }); }
+async function sheetRows(file, score = (r) => r.length) {
+  if (/\.csv$/i.test(file.name)) return csvRows(await file.text());
+  await loadScript('/vendor/xlsx.full.min.js'); const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' }); let best = [];
+  for (const sn of wb.SheetNames) { const r = window.XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' }); if (score(r) > score(best)) best = r; }
+  return best;
+}
+async function pdfLines(file) {
+  const pdfjs = await import('/vendor/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
+  const data = await file.arrayBuffer(); let doc;
+  try { doc = await pdfjs.getDocument({ data: data.slice(0) }).promise; }
+  catch (e) { if (!/password/i.test(e.name + e.message)) throw e; const pw = prompt('இந்த PDF-க்கு password இருக்கு:'); if (!pw) throw new Error('Password இல்லாம திறக்க முடியாது'); doc = await pdfjs.getDocument({ data: data.slice(0), password: pw }).promise; }
+  const lines = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent(); const byY = new Map();
+    for (const it of tc.items) { if (!it.str || !it.str.trim()) continue; const y = Math.round(it.transform[5] / 3); if (!byY.has(y)) byY.set(y, []); byY.get(y).push({ x: it.transform[4], w: it.width, s: it.str }); }
+    [...byY.entries()].sort((a, b) => b[0] - a[0]).forEach(([, its]) => lines.push(its));
+  }
+  if (!lines.length) throw new Error('இந்த PDF-ல text இல்லை (scan / photo PDF) — original PDF கேளுங்க');
+  return lines;
+}
+const plain = (lines) => lines.map((l) => [...l].sort((a, b) => a.x - b.x).map((t) => t.s).join(' '));
+
+// purchase / sales invoice PDF → check screen → Purchase screen or Bill screen
+let INV = null;
+async function invoiceFromPdf(file, mode) { const r = parseInvoice(await pdfLines(file), { own_gstin: setting().gstin }); if (!r.lines.length) throw new Error('இந்த PDF-ல item table கண்டுபிடிக்க முடியல'); invSheet(r, mode); }
+function invSheet(r, mode) {
+  INV = { r, mode }; const pur = mode === 'purchase'; const list = pur ? D().supplier : D().customer;
+  const party = list.find((x) => r.party_gstin && x.gstin === r.party_gstin) || list.find((x) => r.party && x.name.toLowerCase() === r.party.toLowerCase());
+  const lines = r.lines.map((l) => ({ ...l, match: matchItem(l.name, D().item) })); const calc = B.billTotals(lines.map((l) => ({ qty: l.qty, rate: l.rate, gst: l.gst, disc: l.disc })), {});
+  const dup = r.bill_no && (pur ? D().purchase.some((p) => p.bill_no === r.bill_no && (!party || p.supplier === party.id)) : D().bill.some((b) => b.no === r.bill_no));
+  sheet(pur ? '📄 Purchase invoice (PDF)' : '📄 Sales invoice (PDF)', `${dup ? '<div class="alert yellow">🟡 இந்த bill no ஏற்கனவே இருக்கு — duplicate-ஆ இருக்கலாம்</div>' : ''}
+  <div class="grid2"><input id="ivp" list="ivplist" placeholder="${pur ? 'Supplier' : 'Customer'}" value="${esc(party?.name || r.party)}"><datalist id="ivplist">${list.map((x) => `<option value="${esc(x.name)}">`).join('')}</datalist><input id="ivg" placeholder="GSTIN" value="${esc(party?.gstin || r.party_gstin)}"></div>
+  <div class="grid2" style="margin-top:6px"><input id="ivn" placeholder="Bill no" value="${esc(r.bill_no)}"><input id="ivd" type="date" value="${esc(r.date || B.today())}"></div>
+  ${party ? '' : `<div class="small muted" style="margin-top:4px">🆕 புது ${pur ? 'supplier' : 'customer'}-ஆ சேரும்</div>`}<datalist id="ivitems">${D().item.map((i) => `<option value="${esc(i.name)}">`).join('')}</datalist>
+  ${lines.map((l, i) => `<div class="line"><div class="small muted">PDF: ${esc(l.name)} ${l.match ? '→ ✅ ' + esc(l.match.name) : '→ 🆕 புது item'}</div><input id="ivi${i}" list="ivitems" value="${esc(l.match?.name || l.name)}"><div class="nums"><label>Qty<input id="ivq${i}" type="number" value="${esc(l.qty)}"></label><label>Rate (GST இல்லாம)<input id="ivr${i}" type="number" value="${esc(l.rate)}"></label><label>GST %<input id="ivt${i}" type="number" value="${esc(l.gst)}"></label></div></div>`).join('')}
+  <div class="card" style="margin-top:8px"><div class="tot"><span>கணக்கு (GST சேர்த்து)</span><span>₹${f(calc.total)}</span></div>${r.total ? `<div class="tot"><span>PDF-ல மொத்தம்</span><span>₹${f(r.total)}</span></div>${Math.abs(calc.total - r.total) > 2 ? `<div class="warn">⚠️ தொகை match ஆகல — rate / GST சரி பாருங்க${pur ? ' (transport மாதிரி charges அடுத்த screen-ல சேருங்க)' : ''}</div>` : ''}` : ''}</div>
+  <button style="width:100%" ${act(invGo)}>➡️ ${pur ? 'Purchase' : 'Bill'} screen-க்கு கொண்டு போ</button>`);
+}
+async function invGo() {
+  const { r, mode } = INV; const v = (id) => String($('#' + id)?.value ?? '').trim(); const fresh = [];
+  const lines = r.lines.map((l, i) => {
+    const nm = v('ivi' + i); if (!nm) throw new Error('Item பெயர் காலியா இருக்கு'); const low = nm.toLowerCase();
+    let it = D().item.find((x) => x.name.toLowerCase() === low) || fresh.find((x) => x.name.toLowerCase() === low);
+    if (!it) { if (!can('item')) throw new Error(`"${nm}" item இல்லை — Admin / Stock keeper சேர்க்கணும்`); it = { id: St.newId(), name: nm, hsn: l.hsn || '', gst: Number(v('ivt' + i)) || 0, unit: l.unit || 'pcs', mrp: 0, rate: { retail: mode === 'sale' ? Number(v('ivr' + i)) || 0 : 0, dealer: 0, electrician: 0 }, min: 0, opening: 0, cat: '', barcode: '' }; fresh.push(it); }
+    return { item: it.id, name: it.name, hsn: it.hsn || l.hsn || '', unit: it.unit || 'pcs', qty: Number(v('ivq' + i)) || 0, rate: Number(v('ivr' + i)) || 0, gst: Number(v('ivt' + i)) || 0, disc: Number(l.disc) || 0 };
+  });
+  if (fresh.length) await St.saveMany('item', fresh);
+  const pname = v('ivp'); const gstin = v('ivg').toUpperCase(); const date = v('ivd') || B.today();
+  if (mode === 'purchase') { PUR = { lines, charges: [{ name: 'Transport', amt: '' }, { name: 'Loading / unloading', amt: '' }], alloc: 'value', itc: true, supplier: pname, gstin, date, bill_no: v('ivn'), paid: '', mode: 'cash' }; INV = null; purchaseSheet(); toast('✅ சரி பார்த்து Save அழுத்துங்க'); return; }
+  let c = D().customer.find((x) => (gstin && x.gstin === gstin) || x.name.toLowerCase() === pname.toLowerCase());
+  if (!c && pname) { if (!can('customer')) throw new Error('Customer இல்லை'); c = { id: St.newId(), name: pname, gstin, state_code: gstin ? gstin.slice(0, 2) : setting().state_code || '33', type: 'dealer', mobile: '', area: '', address: '', limit: 0, days: 0, opening: 0 }; await St.save('customer', c); }
+  BILL = { type: 'invoice', date, cust: c?.id || '', cust_name: c?.name || pname, lines, paid: '', mode: 'credit', manual: true, no: v('ivn'), note: '', inclusive: false };
+  INV = null; closeSheet(); location.hash = '#bill/new'; render(); toast('✅ சரி பார்த்து Save அழுத்துங்க');
+}
+
+// money receipt PDF → customer payment (in) or supplier payment (out)
+async function receivePay(cust, amount, mode, date, extra = {}) {
+  const dl = B.billDues(D(), cust); let left = amount; const bills = []; for (const x of dl) { if (left <= 0) break; const u = Math.min(x.due, left); bills.push({ bill: x.id, amt: u }); left -= u; }
+  const no = await St.nextNo('RCT').catch(() => ''); await saveRec('payment', { no, date, cust, amount, mode, bills, advance: Math.max(0, B.r2(left)), dir: 'in', ...extra }, `✅ Receipt ${no}`);
+}
+function receiptPdfSheet(rc, dir) {
+  const list = dir === 'in' ? D().customer : D().supplier; const m = rc.party ? list.find((x) => x.name.toLowerCase() === rc.party.toLowerCase()) || matchItem(rc.party, list) : null;
+  if (!list.length) throw new Error(dir === 'in' ? 'முதல்ல customer சேருங்க' : 'முதல்ல supplier சேருங்க');
+  sheet(dir === 'in' ? '📄 Receipt — customer கொடுத்தது' : '📄 Receipt — supplier-க்கு கொடுத்தது', `<div class="small muted">PDF: ${esc(rc.party || '?')} • ₹${f(rc.amount)} • ${esc(rc.mode)}${rc.no ? ' • No ' + esc(rc.no) : ''}</div>${form([{ k: 'who', label: dir === 'in' ? 'Customer' : 'Supplier', type: 'select', opts: list.map((x) => [x.id, x.name]), val: m?.id }, { k: 'amount', label: 'தொகை ₹', type: 'number', req: true, val: rc.amount }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['cash', 'upi', 'bank', 'cheque'], val: rc.mode }, { k: 'date', label: 'தேதி', type: 'date', val: rc.date || B.today() }], async (d) => {
+    const date = d.date || B.today(); if (!d.who) throw new Error('யாருன்னு select பண்ணுங்க');
+    if (dir === 'in') await receivePay(d.who, Number(d.amount), d.mode, date, { ref: rc.no ? 'PDF ' + rc.no : 'PDF' });
+    else { const sp = D().supplier.find((x) => x.id === d.who); await saveRec('suppay', { supplier: sp.id, sup_name: sp.name, amount: Number(d.amount), mode: d.mode, date, ref: rc.no || '' }); }
+    closeSheet(); render(); })}`);
+}
+
+// bank statement (PDF / Excel) vs our cash & bank book
+let STMT = null;
+function stmtSheet() {
+  const banks = B.cashBook(D(), setting()).banks.filter((b) => b.id !== 'cash');
+  sheet('📄 Bank statement match', `<p class="small muted">Bank statement PDF / Excel போடுங்க. Phone-லயே படிச்சு books-ஓட ஒப்பிடும்; books-ல விடுபட்டதை இங்கயே சேர்க்கலாம்.</p><select id="stmtbank">${banks.map((b) => `<option value="${esc(b.id)}" ${STMT?.bank === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}</select><input type="file" id="stmtf" accept=".pdf,.xlsx,.xls,.csv,application/pdf" style="margin-top:8px"><div id="stmtout"></div>`);
+}
+async function readStmt(file) { return isPdf(file) ? parsePdfLines(plain(await pdfLines(file))) : parseStatementRows(await sheetRows(file, (r) => parseStatementRows(r).length)); }
+function stmtShow() {
+  if (!STMT || !$('#stmtout')) return; const { bank, rows } = STMT; const cb = B.cashBook(D(), setting());
+  const rc = reconcile(rows, cb.rows.filter((r) => r.acct === bank)); const cl = closingFromRows(rows);
+  const cOpts = D().customer.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join(''); const sOpts = D().supplier.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  const one = (x, i) => `<div class="line"><div class="top"><span class="grow small">${x.date} • ${esc(x.desc)}</span><b class="${x.kind === 'in' ? 'pos' : 'neg'}">${x.kind === 'in' ? '+' : '−'}₹${f(x.amount)}</b></div>${x.kind === 'in'
+    ? `<div style="display:flex;gap:6px"><select id="sc${i}"><option value="">Customer…</option>${cOpts}</select><button ${act(() => stmtAdd(x, 'pay', $('#sc' + i).value))}>💰 Receipt</button></div>`
+    : `<div style="display:flex;gap:6px"><select id="ss${i}"><option value="">Supplier…</option>${sOpts}</select><button ${act(() => stmtAdd(x, 'sup', $('#ss' + i).value))}>🏭</button><button class="sec" ${act(() => stmtAdd(x, 'exp'))}>💸 Expense</button></div>`}</div>`;
+  $('#stmtout').innerHTML = `<div class="alert green" style="margin-top:8px">✅ ${rc.matched.length} / ${rows.length} entries books-ஓட match (${rc.from} → ${rc.to})</div>
+  ${cl ? `<div class="row"><span class="grow">Statement closing (${cl.date})</span><b>₹${f(cl.balance)}</b></div><div class="row"><span class="grow">நம்ம books balance</span><b class="${Math.abs((cb.bal[bank] || 0) - cl.balance) > 1 ? 'neg' : 'pos'}">₹${f(cb.bal[bank] || 0)}</b></div>` : ''}
+  ${rc.stmtOnly.length ? `<h3>🔴 Statement-ல இருக்கு, books-ல இல்லை (${rc.stmtOnly.length})</h3>${rc.stmtOnly.map(one).join('')}` : ''}
+  ${rc.booksOnly.length ? `<h3>🟡 Books-ல இருக்கு, statement-ல இல்லை (${rc.booksOnly.length})</h3>${rc.booksOnly.map((b) => `<div class="row small"><span class="grow">${b.date} • ${esc(b.what)}</span><b>${f(b.amt)}</b></div>`).join('')}<div class="small muted">Cash-ஆ வாங்கினதை bank-னு போட்டிருக்கலாம், அல்லது இன்னும் bank-ல clear ஆகல.</div>` : ''}
+  ${!rc.stmtOnly.length && !rc.booksOnly.length ? '<div class="alert green">🎉 எல்லாம் சரியா இருக்கு</div>' : ''}`;
+}
+async function stmtAdd(x, what, id) {
+  const bank = STMT.bank; const ref = String(x.desc || '').slice(0, 60);
+  if (what === 'exp') await saveRec('expense', { cat: 'other', amount: x.amount, gst: 0, mode: 'bank', acct: bank, date: x.date, note: x.desc });
+  else if (what === 'sup') { const sp = D().supplier.find((s) => s.id === id); if (!sp) throw new Error('Supplier select பண்ணுங்க'); await saveRec('suppay', { supplier: sp.id, sup_name: sp.name, amount: x.amount, mode: 'bank', acct: bank, date: x.date, ref }); }
+  else { if (!id) throw new Error('Customer select பண்ணுங்க'); await receivePay(id, x.amount, 'bank', x.date, { acct: bank, ref }); }
+  stmtShow();
+}
+document.addEventListener('change', async (e) => {
+  if (e.target.id === 'stmtbank' && STMT) { STMT.bank = e.target.value; stmtShow(); }
+  if (e.target.id === 'stmtf' && e.target.files[0]) {
+    $('#stmtout').innerHTML = '<div class="muted">⏳ படிக்கிறேன்…</div>';
+    try { const rows = await readStmt(e.target.files[0]); if (!rows.length) throw new Error('Statement-ல entries கண்டுபிடிக்க முடியல'); STMT = { bank: $('#stmtbank').value, rows }; stmtShow(); }
+    catch (err) { $('#stmtout').innerHTML = `<div class="alert red">❌ ${esc(err.message)}</div>`; }
+  }
+});
+
+// chat 📎: the bot works out what the file is and opens the right screen
+function chatFile() { pickFile('.pdf,.xlsx,.xls,.csv,application/pdf', async (file) => { say('📎 ' + file.name, 'me'); const w = say('⏳ படிக்கிறேன்…', 'bot'); try { await chatDoc(file, w); } catch (err) { w.textContent = '❌ ' + err.message; } }); }
+async function chatDoc(file, w) {
+  let d;
+  if (isPdf(file)) { const lines = await pdfLines(file); const st = parsePdfLines(plain(lines)); d = detectDoc(lines, { gstin: setting().gstin, business: setting().business }, st); if (d.kind === 'statement') d.rows = st; }
+  else {
+    const rows = await sheetRows(file, (r) => Math.max(parseStatementRows(r).length, B.importRows(r, 'item').length)); const st = parseStatementRows(rows);
+    if (st.length >= 3) d = { kind: 'statement', rows: st };
+    else { const hdr = (rows.find((r) => (r || []).some((c) => /name|item|party|customer|product/i.test(String(c)))) || []).map(String); d = { kind: hdr.some((c) => /mobile|phone|gstin|outstanding|area/i.test(c)) && !hdr.some((c) => /mrp|stock|hsn/i.test(c)) ? 'customer' : 'item', rows }; }
+  }
+  if (d.kind === 'unknown') { w.textContent = 'இது என்ன document-னு புரியல 🤔 Purchase / Sales invoice, receipt, bank statement, item / stock list, party list மட்டும் படிக்க முடியும்.'; return; }
+  const ok = { purchase: money(), statement: money(), receipt_out: money(), sale: can('bill'), receipt_in: can('payment'), item: can('item'), customer: can('customer') }[d.kind];
+  if (!ok) { w.textContent = 'இதுக்கு உங்களுக்கு access இல்லை — Admin-கிட்ட கேளுங்க.'; return; }
+  const name = { purchase: '🚚 Purchase invoice', sale: '🧾 Sales invoice', receipt_in: '💰 Customer கொடுத்த receipt', receipt_out: '💸 Supplier-க்கு கொடுத்த receipt', statement: '🏦 Bank statement', item: '📦 Item / stock list', customer: '👥 Party list' }[d.kind];
+  const detail = d.inv ? ` — ${d.inv.party || '?'}, ${d.inv.lines.length} items${d.inv.total ? ', ₹' + f(d.inv.total) : ''}` : d.receipt ? ` — ${d.receipt.party || '?'}, ₹${f(d.receipt.amount)}` : d.kind === 'statement' ? ` — ${d.rows.length} entries` : '';
+  w.textContent = `இது ${name}${detail}. சரி பார்த்து save பண்ணுங்க 👇`;
+  $('#chat').classList.remove('on');
+  if (d.inv) invSheet(d.inv, d.kind); else if (d.receipt) receiptPdfSheet(d.receipt, d.kind === 'receipt_in' ? 'in' : 'out'); else if (d.kind === 'statement') { STMT = { bank: '', rows: d.rows }; stmtSheet(); STMT.bank = $('#stmtbank').value; stmtShow(); } else importPreview(d.rows, d.kind);
+}
+
 function labelsSheet() {
   const items = [...D().item].sort((a, b) => a.name.localeCompare(b.name));
   sheet('🏷️ QR labels', `<p class="small muted">Tick பண்ணி print பண்ணுங்க. Camera-ல scan பண்ணா bill-ல item வரும்.</p>${items.map((i) => `<label class="row"><input type="checkbox" class="lblpick" value="${i.id}" style="width:auto" checked><span class="grow">${esc(i.name)}</span><input type="number" class="lblqty" data-id="${i.id}" value="1" style="width:70px"></label>`).join('')}

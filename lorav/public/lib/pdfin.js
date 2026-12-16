@@ -1,0 +1,135 @@
+// PDF → tables / invoices / reconciliation. Pure functions (tested in node); the PDF itself is read on the phone.
+import { parseDate, parseAmount } from './statement.js';
+
+// lines: [[{x, w, s}]] (one array per text line, any order inside). Joins close pieces into cells.
+export function toCells(line, gap = 4) {
+  const its = [...line].filter((t) => String(t.s).trim()).sort((a, b) => a.x - b.x); const out = [];
+  for (const t of its) { const last = out[out.length - 1]; const w = Number(t.w) || String(t.s).length * 4.5;
+    if (last && t.x - last.end <= gap) { last.s += (t.x - last.end > 1 ? ' ' : '') + t.s; last.end = Math.max(last.end, t.x + w); }
+    else out.push({ x: t.x, end: t.x + w, s: String(t.s) }); }
+  return out.map((c) => ({ ...c, s: c.s.replace(/\s+/g, ' ').trim() }));
+}
+export const lineText = (line) => toCells(line).map((c) => c.s).join('  ');
+
+// Find the header row (by regex) and put each later cell under the nearest header column.
+// Returns a 2D array [header, ...rows] like a spreadsheet, or [] if no header.
+export function pdfTable(lines, headerRe) {
+  const cl = lines.map((l) => toCells(l)); const hi = cl.findIndex((r) => r.filter((c) => headerRe.test(c.s)).length && r.length >= 2);
+  if (hi < 0) return [];
+  const head = cl[hi]; const mid = head.map((c) => (c.x + c.end) / 2);
+  const col = (c) => { const m = (c.x + c.end) / 2; let best = 0; let bd = Infinity;
+    head.forEach((h, j) => { const inside = c.x < h.end + 2 && c.end > h.x - 2; const d = inside ? 0 : Math.abs(m - mid[j]); if (d < bd) { bd = d; best = j; } }); return best; };
+  const rows = [head.map((c) => c.s)];
+  for (const r of cl.slice(hi + 1)) { const row = head.map(() => ''); for (const c of r) { const j = col(c); row[j] = (row[j] ? row[j] + ' ' : '') + c.s; } rows.push(row); }
+  return rows;
+}
+
+const GSTIN = /\b\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]\b/g;
+const num = (v) => { const a = parseAmount(String(v ?? '').replace(/[₹]|rs\.?/gi, '')); return a === null ? null : Math.abs(a); };
+const H = {
+  name: /description|particulars|item|product|goods|material|^name$/i,
+  hsn: /hsn|sac/i,
+  qty: /^qty|quantity|^qnty|nos\.?$/i,
+  gst: /gst\s*%|tax\s*%|gst\s*rate|rate\s*of\s*tax|^gst$|igst\s*%|^tax$|%/i,
+  rate: /rate|price|mrp/i,
+  disc: /disc/i,
+  amt: /taxable|amount|value|total/i,
+  unit: /^unit$|^uom$|^per$/i,
+};
+const HEAD = /description|particulars|item|product|goods/i;
+const STOP = /^(sub\s*-?\s*total|total|grand total|taxable value|cgst|sgst|igst|round|net amount|amount in words|bank|declaration|terms)/i;
+
+// Supplier / sales invoice PDF → { gstins, party_gstin, bill_no, date, party, total, lines:[{name,hsn,qty,unit,rate,gst,disc,amount}] }
+export function parseInvoice(lines, { own_gstin = '' } = {}) {
+  const text = lines.map(lineText); const all = text.join('\n'); const up = all.toUpperCase();
+  const gstins = [...new Set(up.match(GSTIN) || [])]; const own = String(own_gstin || '').toUpperCase().trim();
+  const party_gstin = gstins.find((g) => g !== own) || '';
+  const bn = /(?:invoice|inv|bill)\.?\s*(?:no|number|#)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-]{0,24})/i.exec(all);
+  let date = null; const dm = /(?:invoice\s*|bill\s*)?date[d]?\s*[:\-]?\s*([0-9]{1,4}[\/\-. ][0-9A-Za-z]{1,9}[\/\-. ,]+[0-9]{2,4})/i.exec(all);
+  if (dm) date = parseDate(dm[1]); if (!date) for (const t of text) { for (const w of t.split(/\s{2,}|\s(?=\d)/)) { date = parseDate(w.trim()); if (date) break; } if (date) break; }
+  let total = null; for (const t of text) if (/grand\s*total|invoice\s*total|net\s*amount|total\s*amount|amount\s*payable|^total\b/i.test(t)) { const n = (t.match(/[\d,]+\.\d{1,2}|\d[\d,]*/g) || []).map(num).filter((x) => x > 0); if (n.length) total = n[n.length - 1]; }
+  // party name: the first meaningful line that is not a heading, near the party GSTIN when the bill shows two GSTINs
+  const skip = /tax invoice|invoice|original|duplicate|triplicate|copy|gstin|phone|mobile|email|state|page|^\W*$/i;
+  let party = ''; const gi = party_gstin ? text.findIndex((t) => t.toUpperCase().includes(party_gstin)) : -1;
+  if (gi > 0) { const blk = /buyer|bill\s*to|billed\s*to|consignee|ship\s*to|customer|m\/s/i; for (let i = gi - 1; i >= Math.max(0, gi - 6); i--) { const t = text[i].replace(/^(buyer|bill(ed)?\s*to|consignee|customer|m\/s\.?)\s*[:\-]?\s*/i, '').split(/\s{2,}/)[0].trim(); if (t && !skip.test(t) && !/\d{6}/.test(t) && !blk.test(t) && /[A-Za-z]{3}/.test(t)) { party = t; if (/^(m\/s|buyer|bill)/i.test(text[i]) || i < gi - 1) break; } } }
+  if (!party) party = (text.find((t) => !skip.test(t) && /[A-Za-z]{3}/.test(t)) || '').split(/\s{2,}/)[0].trim();
+  const out = { gstins, party_gstin, bill_no: bn ? bn[1] : '', date, party: party.slice(0, 80), total, lines: [] };
+  const rows = pdfTable(lines, HEAD); if (!rows.length) return out;
+  const h = rows[0]; const used = new Set();
+  const pick = (re, not = []) => { const j = h.findIndex((c, i) => !used.has(i) && re.test(c) && !not.some((n) => n.test(c))); if (j >= 0) used.add(j); return j; };
+  const c = {}; c.name = pick(H.name); c.hsn = pick(H.hsn); c.gst = pick(H.gst, [/amount|amt/i]); c.qty = pick(H.qty); c.disc = pick(H.disc); c.unit = pick(H.unit); c.rate = pick(H.rate); c.amt = pick(/taxable/i); if (c.amt < 0) c.amt = pick(H.amt);
+  for (const r of rows.slice(1)) {
+    const name = c.name >= 0 ? r[c.name].trim() : ''; const lineAll = r.join(' ').trim(); if (!lineAll) continue;
+    if (STOP.test(name || lineAll)) { if (out.lines.length) break; continue; }
+    let qtyS = c.qty >= 0 ? r[c.qty] : ''; const qm = /([\d.,]+)\s*([A-Za-z]{1,5})?/.exec(qtyS); const qty = qm ? num(qm[1]) : null;
+    if (!(qty > 0)) { if (name && out.lines.length && !/\d{3,}/.test(lineAll.replace(name, ''))) out.lines[out.lines.length - 1].name += ' ' + name; continue; }
+    let rate = c.rate >= 0 ? num(r[c.rate]) : null; const amount = c.amt >= 0 ? num(r[c.amt]) : null;
+    const disc = c.disc >= 0 ? num(r[c.disc]) || 0 : 0; let gst = c.gst >= 0 ? num(r[c.gst]) : null;
+    if (!(rate > 0) && amount > 0) rate = Math.round((amount / qty) * 100) / 100;
+    const unit = (c.unit >= 0 ? r[c.unit] : qm?.[2] || '').trim().toLowerCase();
+    const nm = name.replace(/^\d{1,3}[.)]?\s+/, '').trim();
+    if (!nm || !(rate > 0)) continue;
+    out.lines.push({ name: nm, hsn: c.hsn >= 0 ? r[c.hsn].replace(/\D/g, '') : '', qty, unit: unit || 'pcs', rate, gst, disc: disc <= 100 ? disc : 0, amount });
+  }
+  // GST % for lines that did not show one: from "CGST 9%" / "IGST 18%" on the bill, else 18
+  const cg = /cgst\D{0,10}?(\d{1,2}(?:\.\d+)?)\s*%/i.exec(all); const ig = /igst\D{0,10}?(\d{1,2}(?:\.\d+)?)\s*%/i.exec(all);
+  const dflt = ig ? +ig[1] : cg ? +cg[1] * 2 : 18;
+  for (const l of out.lines) if (!(l.gst >= 0 && l.gst <= 28 && [0, 0.25, 3, 5, 12, 18, 28].includes(l.gst))) l.gst = dflt;
+  return out;
+}
+
+// best existing item for a name from a bill (token overlap), or null
+const toks = (s) => String(s || '').toLowerCase().replace(/(\d+)\s*(w|watt|mm|sqmm|a|amp|m|mtr)\b/g, '$1$2').split(/[^a-z0-9]+/).filter((t) => t.length > 1 || /\d/.test(t));
+export function matchItem(name, items) {
+  const a = new Set(toks(name)); if (!a.size) return null; let best = null; let bs = 0;
+  for (const it of items) { const exact = it.name.toLowerCase().trim() === String(name).toLowerCase().trim(); if (exact) return it;
+    const b = new Set(toks(it.name)); if (!b.size) continue; let k = 0; for (const t of a) if (b.has(t)) k++;
+    const sc = k / Math.max(a.size, b.size); if (sc > bs) { bs = sc; best = it; } }
+  return bs >= 0.5 ? best : null;
+}
+
+// Bank statement rows [{date, amount, kind:'in'|'out', desc, bal}] vs book rows [{date, amt(+/-), what, ref}] of the same account.
+// Same amount + direction within ±4 days → matched (each used once). Book rows outside the statement period are ignored.
+export function reconcile(stmt, book, days = 4) {
+  const dn = (d) => Date.parse(d + 'T00:00:00Z') / 86400000; const used = new Set(); const matched = []; const stmtOnly = [];
+  const lo = stmt.reduce((m, r) => (r.date < m ? r.date : m), '9999'); const hi = stmt.reduce((m, r) => (r.date > m ? r.date : m), '0000');
+  const pool = book.filter((b) => b.date >= lo && b.date <= hi);
+  for (const s of [...stmt].sort((a, b) => a.date.localeCompare(b.date))) {
+    const sg = s.kind === 'in' ? 1 : -1; let bi = -1; let bd = Infinity;
+    pool.forEach((b, i) => { if (used.has(i) || Math.sign(b.amt) !== sg || Math.abs(Math.abs(b.amt) - s.amount) > 0.5) return; const d = Math.abs(dn(b.date) - dn(s.date)); if (d <= days && d < bd) { bd = d; bi = i; } });
+    if (bi >= 0) { used.add(bi); matched.push({ stmt: s, book: pool[bi] }); } else stmtOnly.push(s);
+  }
+  return { matched, stmtOnly, booksOnly: pool.filter((_, i) => !used.has(i)), from: lo, to: hi };
+}
+
+// Money receipt PDF → { amount, party, date, mode, no }
+export function parseReceipt(lines) {
+  const text = lines.map(lineText); const all = text.join('\n');
+  const am = /(?:rs\.?|₹|inr|amount(?:\s*received)?|sum\s*of(?:\s*rs\.?)?)\s*[:\-]?\s*([\d,]+(?:\.\d{1,2})?)\s*\/?-?/i.exec(all);
+  const pm = /received\s*(?:with\s*thanks\s*)?from\s*[:\-]?\s*(?:m\/s\.?\s*)?([A-Za-z][A-Za-z0-9 .&'\-]{2,60}?)(?:\s{2,}|\s+(?:the\s+sum|a\s+sum|rs\.?|₹|amount)|,|\n|$)/i.exec(all);
+  const mode = /\bupi|gpay|phonepe|paytm\b/i.test(all) ? 'upi' : /\bcheque|chq\b/i.test(all) ? 'cheque' : /\bneft|rtgs|imps|bank\s*transfer\b/i.test(all) ? 'bank' : 'cash';
+  const dm = /date\s*[:\-]?\s*([0-9]{1,4}[\/\-. ][0-9A-Za-z]{1,9}[\/\-. ,]+[0-9]{2,4})/i.exec(all);
+  const nm = /(?:receipt|rcpt|voucher)\s*(?:no|number|#)\.?\s*[:\-]?\s*([A-Z0-9\/\-]{1,20})/i.exec(all);
+  return { amount: am ? num(am[1]) : null, party: pm ? pm[1].trim() : '', date: dm ? parseDate(dm[1]) : null, mode, no: nm ? nm[1] : '' };
+}
+
+// What kind of document is this? The chat bot uses this to send a PDF to the right screen.
+// own: { gstin, business } of this business. stmtRows: parsePdfLines() output for the same lines.
+export function detectDoc(lines, own = {}, stmtRows = []) {
+  const text = lines.map(lineText); const all = text.join('\n'); const up = all.toUpperCase();
+  const g = String(own.gstin || '').toUpperCase().trim(); const biz = String(own.business || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const top = text.slice(0, 5).join(' ').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+  const weIssued = (gstins) => (g && gstins[0] === g) || (!(g && gstins.includes(g)) && biz.length > 3 && top.includes(biz));
+  if (stmtRows.length >= 3 && /statement|opening\s*balance|closing\s*balance|withdrawal|deposit|narration|cheque\s*no|txn|transaction/i.test(all)) return { kind: 'statement' };
+  const gstins = [...new Set(up.match(GSTIN) || [])];
+  if (/invoice|bill\s*of\s*supply|tax\s*invoice|\bbill\s*(no|date)|estimate|quotation/i.test(all)) {
+    const sale = weIssued(gstins); const inv = parseInvoice(lines, { own_gstin: g });
+    if (inv.lines.length) { if (sale && !inv.party_gstin && inv.party && biz && inv.party.toLowerCase().includes(biz.split(' ')[0])) inv.party = ''; return { kind: sale ? 'sale' : 'purchase', inv }; }
+  }
+  if (/receipt|received\s*(with\s*thanks\s*)?from|payment\s*received/i.test(all)) { const rc = parseReceipt(lines); if (rc.amount) return { kind: weIssued(gstins) ? 'receipt_in' : 'receipt_out', receipt: rc }; }
+  const party = pdfTable(lines, /party|customer|shop|dealer|client|name/i);
+  if (party.length > 1 && party[0].some((c) => /mobile|phone|contact|gstin|area|outstanding|balance|due/i.test(c)) && !party[0].some((c) => /mrp|stock|qty|hsn|dealer\s*rate/i.test(c))) return { kind: 'customer', rows: party };
+  const items = pdfTable(lines, /item|product|description|particulars|name/i);
+  if (items.length > 1 && items[0].some((c) => /mrp|rate|price|stock|qty|hsn|dealer|retail/i.test(c))) return { kind: 'item', rows: items };
+  return { kind: 'unknown' };
+}

@@ -1,3 +1,4 @@
 Third-party libraries:
 - SheetJS Community Edition 0.18.5 — xlsx.full.min.js (Apache-2.0)
 - qrcode-generator 2.0.4 by Kazuhiko Arase — qrcode.mjs (MIT)
+- pdf.js (Mozilla) — pdf.min.mjs, pdf.worker.min.mjs (Apache-2.0)

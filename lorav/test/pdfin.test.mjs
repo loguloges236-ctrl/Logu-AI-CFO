@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { pdfTable, parseInvoice, matchItem, reconcile } from '../public/lib/pdfin.js';
+import { importRows } from '../public/lib/biz.js';
+
+// helper: a text line from [x, text] pairs (pdf.js gives x positions)
+const L = (...p) => p.map(([x, s]) => ({ x, w: s.length * 5, s }));
+
+const inv = [
+  L([40, 'TAX INVOICE']),
+  L([40, 'SRI MURUGAN ELECTRIC TRADERS']),
+  L([40, 'GSTIN: 33ABCDE1234F1Z5'], [300, 'Invoice No: SME/245']),
+  L([300, 'Date: 12-12-2026']),
+  L([40, 'Bill To: LORAV ELECTRICALS']),
+  L([40, 'GSTIN: 33LORAV1234A1Z9']),
+  L([40, 'S.No'], [70, 'Description'], [220, 'HSN'], [270, 'Qty'], [310, 'Rate'], [360, 'GST %'], [410, 'Amount']),
+  L([40, '1'], [70, 'LED Bulb 9W'], [220, '8539'], [270, '100 Nos'], [310, '60.00'], [365, '18'], [410, '6,000.00']),
+  L([40, '2'], [70, 'Modular Switch'], [220, '8536'], [270, '50'], [410, '1,250.00']),
+  L([70, '6A white']),
+  L([70, 'Sub Total'], [410, '7,250.00']),
+  L([70, 'CGST 9%'], [410, '652.50']),
+  L([70, 'Grand Total'], [410, '8,555.00']),
+];
+
+test('purchase invoice PDF → supplier, bill no, date, item lines', () => {
+  const r = parseInvoice(inv, { own_gstin: '33LORAV1234A1Z9' });
+  assert.equal(r.party_gstin, '33ABCDE1234F1Z5'); assert.equal(r.bill_no, 'SME/245'); assert.equal(r.date, '2026-12-12'); assert.equal(r.total, 8555);
+  assert.equal(r.party, 'SRI MURUGAN ELECTRIC TRADERS');
+  assert.equal(r.lines.length, 2);
+  assert.deepEqual([r.lines[0].name, r.lines[0].qty, r.lines[0].rate, r.lines[0].gst, r.lines[0].hsn], ['LED Bulb 9W', 100, 60, 18, '8539']);
+  assert.equal(r.lines[1].name, 'Modular Switch 6A white'); assert.equal(r.lines[1].rate, 25); assert.equal(r.lines[1].gst, 18);
+});
+
+test('sales invoice PDF → the buyer is the other GSTIN', () => {
+  const r = parseInvoice(inv, { own_gstin: '33ABCDE1234F1Z5' });
+  assert.equal(r.party_gstin, '33LORAV1234A1Z9'); assert.equal(r.party, 'LORAV ELECTRICALS');
+});
+
+test('item / party list PDF → rows the Excel importer understands', () => {
+  const lines = [L([40, 'Price List']), L([40, 'Item Name'], [200, 'MRP'], [260, 'Dealer'], [320, 'Stock']), L([40, 'LED Bulb 9W'], [205, '120'], [265, '70'], [325, '40']), L([40, 'Tube 20W'], [205, '350'], [265, '210'], [325, '12'])];
+  const items = importRows(pdfTable(lines, /name|item|product/i), 'item');
+  assert.equal(items.length, 2); assert.equal(items[1].name, 'Tube 20W'); assert.equal(items[1].mrp, 350); assert.equal(items[1].rate.dealer, 210); assert.equal(items[1].opening, 12);
+  const pl = [L([40, 'Party Name'], [200, 'Mobile'], [300, 'Balance']), L([40, 'Jeyam Electricals'], [200, '9876543210'], [300, '15,000.00'])];
+  const cs = importRows(pdfTable(pl, /name|party/i), 'customer'); assert.equal(cs[0].mobile, '9876543210'); assert.equal(cs[0].opening, 15000);
+});
+
+test('item name matching', () => {
+  const items = [{ id: 'a', name: 'LED Bulb 9 W' }, { id: 'b', name: 'Modular Switch 6A' }];
+  assert.equal(matchItem('LED Bulb 9W', items).id, 'a'); assert.equal(matchItem('Modular Switch 6A white', items).id, 'b'); assert.equal(matchItem('Fan 48 inch', items), null);
+});
+
+test('bank statement vs books', () => {
+  const stmt = [{ date: '2026-12-01', amount: 5000, kind: 'in' }, { date: '2026-12-03', amount: 1200, kind: 'out' }, { date: '2026-12-05', amount: 99, kind: 'out' }];
+  const book = [{ date: '2026-12-02', amt: 5000, what: 'Payment' }, { date: '2026-12-03', amt: -1200, what: 'Supplier' }, { date: '2026-12-04', amt: -700, what: 'Expense' }, { date: '2026-11-01', amt: -50, what: 'old' }];
+  const r = reconcile(stmt, book);
+  assert.equal(r.matched.length, 2); assert.equal(r.stmtOnly.length, 1); assert.equal(r.stmtOnly[0].amount, 99); assert.equal(r.booksOnly.length, 1); assert.equal(r.booksOnly[0].amt, -700);
+});
+
+import { detectDoc, parseReceipt } from '../public/lib/pdfin.js';
+test('chat bot works out what a PDF is', () => {
+  const own = { gstin: '33LORAV1234A1Z9', business: 'LORAV ELECTRICALS' };
+  assert.equal(detectDoc(inv, own).kind, 'purchase');
+  const sale = [L([40, 'TAX INVOICE']), L([40, 'LORAV ELECTRICALS']), L([40, 'GSTIN: 33LORAV1234A1Z9'], [300, 'Invoice No: LRV-12']), L([40, 'Bill To: Jeyam Electricals']), L([40, 'GSTIN: 33JEYAM1234B1Z2']), ...inv.slice(6)];
+  const s = detectDoc(sale, own); assert.equal(s.kind, 'sale'); assert.equal(s.inv.party_gstin, '33JEYAM1234B1Z2'); assert.equal(s.inv.party, 'Jeyam Electricals'); assert.equal(s.inv.bill_no, 'LRV-12');
+  const rc = [L([40, 'LORAV ELECTRICALS']), L([40, 'MONEY RECEIPT'], [300, 'Receipt No: 45']), L([40, 'Date: 10/12/2026']), L([40, 'Received with thanks from Taj Electricals  the sum of Rs. 12,500/- by UPI'])];
+  const r = detectDoc(rc, own); assert.equal(r.kind, 'receipt_in'); assert.deepEqual([r.receipt.amount, r.receipt.party, r.receipt.mode, r.receipt.date, r.receipt.no], [12500, 'Taj Electricals', 'upi', '2026-12-10', '45']);
+  assert.equal(detectDoc([L([40, 'Item Name'], [200, 'MRP'], [260, 'Stock']), L([40, 'Tube 20W'], [205, '350'], [265, '12'])], own).kind, 'item');
+  assert.equal(detectDoc([L([40, 'Party Name'], [200, 'Mobile']), L([40, 'Jeyam'], [200, '98765'])], own).kind, 'customer');
+  assert.equal(detectDoc(inv, own, [{}, {}, {}]).kind, 'purchase');
+  assert.equal(detectDoc([L([40, 'Account Statement']), L([40, 'Opening Balance 100.00'])], own, [{}, {}, {}]).kind, 'statement');
+  assert.equal(parseReceipt([L([40, 'Amount: 500'])]).amount, 500);
+});
