@@ -549,14 +549,20 @@ async function importFile(file, what) {
   const rows = isPdf(file) ? pdfTable(await pdfLines(file), what === 'item' ? /item|product|description|particulars|name/i : /party|customer|shop|dealer|client|name/i) : await sheetRows(file, (r) => B.importRows(r, what).length);
   importPreview(rows, what);
 }
+// tick lists: nothing is added until the owner ticks it
+const ticked = (cls) => [...document.querySelectorAll('input.' + cls)].filter((c) => c.checked).map((c) => +c.dataset.k);
+const tickCount = (cls) => document.querySelectorAll('.' + cls + '-n').forEach((e) => { e.textContent = ticked(cls).length; });
+const tickBar = (cls) => `<div style="display:flex;gap:6px;margin:6px 0"><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = true; }); tickCount(cls); })}>☑️ எல்லாம் tick</button><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = false; }); tickCount(cls); })}>⬜ எல்லாம் எடு</button><span class="small muted" style="align-self:center">✔ <b class="${cls}-n">0</b></span></div>`;
+document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox' && (c.classList.contains('imck') || c.classList.contains('ivck'))) tickCount(c.classList.contains('imck') ? 'imck' : 'ivck'); });
 function importPreview(rows, what) {
   const list = B.importRows(rows, what); const have = new Set(D()[what].map((x) => x.name.toLowerCase())); const fresh = list.filter((x) => !have.has(x.name.toLowerCase()));
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
-  sheet('📥 Import', `<p>${list.length} ${what === 'item' ? 'items' : 'customers'} கிடைச்சது • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length} (மாத்தாது)</p><table>${fresh.slice(0, 15).map((x) => `<tr><td>${esc(x.name)}</td><td>${what === 'item' ? `₹${f(x.rate.retail || x.mrp)} • stock ${f(x.opening)}` : `${esc(x.mobile)} • ₹${f(x.opening)}`}</td></tr>`).join('')}</table>
-  <button style="width:100%;margin-top:8px" ${act(async () => { const objs = fresh.map((x) => { const { cost, ...rest } = x; return { ...rest, id: St.newId(), _cost: cost }; });
+  sheet('📥 Import', `<p>${list.length} ${what === 'item' ? 'items' : 'customers'} கிடைச்சது • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length} (மாத்தாது)</p><p class="small muted">பார்த்து சரியானதை மட்டும் ✔ tick பண்ணுங்க. Tick பண்ணினது மட்டும் தான் சேரும்.</p>${tickBar('imck')}
+  <div class="card">${fresh.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="imck" data-k="${k}"><span class="grow">${esc(x.name)}${x.cat ? ` <span class="muted">• ${esc(x.cat)}</span>` : ''}</span><span>${what === 'item' ? `₹${f(x.rate.retail || x.mrp)}${x.opening ? ' • stock ' + f(x.opening) : ''}` : `${esc(x.mobile)}${x.opening ? ' • ₹' + f(x.opening) : ''}`}</span></label>`).join('')}</div>
+  <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('imck'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); const objs = pick.map((k) => fresh[k]).map((x) => { const { cost, ...rest } = x; return { ...rest, id: St.newId(), _cost: cost }; });
     await St.saveMany(what, objs.map(({ _cost, ...o }) => (prices() ? o : { ...o, rate: undefined, mrp: undefined })));
     if (what === 'item' && money()) { const cs = objs.filter((o) => o._cost > 0).map((o) => ({ id: 'cost-' + o.id, item: o.id, cost: o._cost, date: B.today(), how: 'import' })); if (cs.length) await St.saveMany('itemcost', cs); }
-    closeSheet(); toast(`✅ ${fresh.length} சேர்ந்தது`); render(); })}>✅ ${fresh.length} சேர்</button>`);
+    closeSheet(); toast(`✅ ${objs.length} சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை சேர் (<span class="imck-n">0</span>)</button>`);
 }
 // ---------- PDF / Excel reading (on this phone only — the file never goes to the server) ----------
 const isPdf = (file) => /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
@@ -602,20 +608,22 @@ function invSheet(r, mode) {
   <div class="grid2"><input id="ivp" list="ivplist" placeholder="${pur ? 'Supplier' : 'Customer'}" value="${esc(party?.name || r.party)}"><datalist id="ivplist">${list.map((x) => `<option value="${esc(x.name)}">`).join('')}</datalist><input id="ivg" placeholder="GSTIN" value="${esc(party?.gstin || r.party_gstin)}"></div>
   <div class="grid2" style="margin-top:6px"><input id="ivn" placeholder="Bill no" value="${esc(r.bill_no)}"><input id="ivd" type="date" value="${esc(r.date || B.today())}"></div>
   ${party ? '' : `<div class="small muted" style="margin-top:4px">🆕 புது ${pur ? 'supplier' : 'customer'}-ஆ சேரும்</div>`}<datalist id="ivitems">${D().item.map((i) => `<option value="${esc(i.name)}">`).join('')}</datalist>
-  ${lines.map((l, i) => `<div class="line"><div class="small muted">${pur ? 'Supplier பெயர்' : 'PDF'}: <b>${esc(l.name)}</b></div><div class="small" id="ivh${i}">${l.how === 'alias' ? '✅ நம்ம item: ' + esc(l.match.name) : l.how === 'guess' ? '🟡 இது தானா? சரி பாருங்க' : '🔴 நம்ம item-ஐ select பண்ணுங்க, இல்லைன்னா 🆕'}</div><div style="display:flex;gap:6px"><input id="ivi${i}" list="ivitems" placeholder="நம்ம item…" value="${esc(l.match?.name || '')}" style="flex:1"><button class="sec" ${act(() => { $('#ivi' + i).value = l.name; INV.nw.add(i); $('#ivh' + i).textContent = '🆕 புது item-ஆ சேரும்'; })}>🆕</button></div><div class="nums"><label>Qty<input id="ivq${i}" type="number" value="${esc(l.qty)}"></label><label>Rate (GST இல்லாம)<input id="ivr${i}" type="number" value="${esc(l.rate)}"></label><label>GST %<input id="ivt${i}" type="number" value="${esc(l.gst)}"></label></div></div>`).join('')}
+  <p class="small muted">ஒவ்வொரு வரியையும் பார்த்து ✔ tick பண்ணுங்க. Tick பண்ணினது மட்டும் தான் சேரும்.</p>${tickBar('ivck')}${lines.map((l, i) => `<div class="line"><label class="small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ivck" data-k="${i}"><span class="muted">${pur ? 'Supplier பெயர்' : 'PDF'}: <b>${esc(l.name)}</b></span></label><div class="small" id="ivh${i}">${l.how === 'alias' ? '✅ நம்ம item: ' + esc(l.match.name) : l.how === 'guess' ? '🟡 இது தானா? சரி பாருங்க' : '🔴 நம்ம item-ஐ select பண்ணுங்க, இல்லைன்னா 🆕'}</div><div style="display:flex;gap:6px"><input id="ivi${i}" list="ivitems" placeholder="நம்ம item…" value="${esc(l.match?.name || '')}" style="flex:1"><button class="sec" ${act(() => { $('#ivi' + i).value = l.name; INV.nw.add(i); $('#ivh' + i).textContent = '🆕 புது item-ஆ சேரும்'; })}>🆕</button></div><div class="nums"><label>Qty<input id="ivq${i}" type="number" value="${esc(l.qty)}"></label><label>Rate (GST இல்லாம)<input id="ivr${i}" type="number" value="${esc(l.rate)}"></label><label>GST %<input id="ivt${i}" type="number" value="${esc(l.gst)}"></label></div></div>`).join('')}
   <div class="card" style="margin-top:8px"><div class="tot"><span>கணக்கு (GST சேர்த்து)</span><span>₹${f(calc.total)}</span></div>${r.total ? `<div class="tot"><span>PDF-ல மொத்தம்</span><span>₹${f(r.total)}</span></div>${Math.abs(calc.total - r.total) > 2 ? `<div class="warn">⚠️ தொகை match ஆகல — rate / GST சரி பாருங்க${pur ? ' (transport மாதிரி charges அடுத்த screen-ல சேருங்க)' : ''}</div>` : ''}` : ''}</div>
-  <button style="width:100%" ${act(invGo)}>➡️ ${pur ? 'Purchase' : 'Bill'} screen-க்கு கொண்டு போ</button>`);
+  <button style="width:100%" ${act(invGo)}>➡️ Tick பண்ணின <span class="ivck-n">0</span> வரி ${pur ? 'Purchase' : 'Bill'} screen-க்கு</button>`);
 }
 async function invGo() {
   const { r, mode } = INV; const v = (id) => String($('#' + id)?.value ?? '').trim(); const fresh = []; const link = [];
+  const pick = new Set(ticked('ivck')); if (!pick.size) throw new Error('ஒரு வரியையாவது ✔ tick பண்ணுங்க');
   const lines = r.lines.map((l, i) => {
+    if (!pick.has(i)) return null;
     const nm = v('ivi' + i); if (!nm) throw new Error(`"${l.name}" — நம்ம item-ஐ select பண்ணுங்க, இல்லைன்னா 🆕 அழுத்துங்க`); const low = nm.toLowerCase();
     let it = D().item.find((x) => x.name.toLowerCase() === low) || aliasItem(nm, D().item) || fresh.find((x) => x.name.toLowerCase() === low);
     if (!it && !INV.nw.has(i)) throw new Error(`"${nm}" நம்ம item list-ல இல்லை — list-ல இருந்து select பண்ணுங்க, இல்லைன்னா 🆕 அழுத்துங்க`);
     if (it && !fresh.includes(it)) link.push([it, l.name]);
     if (!it) { if (!can('item')) throw new Error(`"${nm}" item இல்லை — Admin / Stock keeper சேர்க்கணும்`); it = { id: St.newId(), name: nm, hsn: l.hsn || '', gst: Number(v('ivt' + i)) || 0, unit: l.unit || 'pcs', mrp: 0, rate: { retail: mode === 'sale' ? Number(v('ivr' + i)) || 0 : 0, dealer: 0, electrician: 0 }, min: 0, opening: 0, cat: '', barcode: '' }; fresh.push(it); }
     return { item: it.id, name: it.name, hsn: it.hsn || l.hsn || '', unit: it.unit || 'pcs', qty: Number(v('ivq' + i)) || 0, rate: Number(v('ivr' + i)) || 0, gst: Number(v('ivt' + i)) || 0, disc: Number(l.disc) || 0 };
-  });
+  }).filter(Boolean);
   if (fresh.length) await St.saveMany('item', fresh);
   const pname = v('ivp');
   if (mode === 'purchase' && can('item')) { // remember this supplier's names for next time
