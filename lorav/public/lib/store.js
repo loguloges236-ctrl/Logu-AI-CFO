@@ -105,7 +105,7 @@ export async function addFaceId(password) {
   const uk = await Z.openBytes(s.wrap, r.wrapped); const pk = await createPasskey('Face ID'); const p = await Z.splitSecret(pk.secret);
   await api('/auth/passkeys', { method: 'POST', body: { cred_id: pk.cred_id, auth: p.auth, wrapped: await Z.sealBytes(p.wrap, uk), label: 'Face ID' } });
 }
-export async function logout() { try { await api('/auth/logout', { method: 'POST' }); } catch { /* offline */ } lock(); await idbClear(); }
+export async function logout() { try { await api('/auth/logout', { method: 'POST' }); } catch { /* offline */ } lock(); await idbClear(); await clearFiles(); }
 export function lock() { S.me = null; S.keys = {}; S.priv = null; S.db = null; S.since = 0; }
 
 // ---------- local encrypted cache (works offline; only ciphertext is kept on the phone) ----------
@@ -229,3 +229,19 @@ async function sealForAdmins(obj) {
 }
 export async function putSummary(at, note) { return api('/notes', { method: 'PUT', body: { at, blobs: await sealForAdmins(note) } }); }
 export async function sendAlert(note) { try { return await api('/alert', { method: 'POST', body: { blobs: await sealForAdmins(note) } }); } catch { return null; } }
+
+// ---------- big files (catalog pages): sealed with the business key, fetched only when opened, kept on this phone for offline ----------
+function fdb() { return new Promise((res, rej) => { const r = indexedDB.open('lorav-files', 1); r.onupgradeneeded = () => r.result.createObjectStore('f'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function fget(k) { try { const db = await fdb(); return await new Promise((res) => { const g = db.transaction('f').objectStore('f').get(k); g.onsuccess = () => res(g.result); g.onerror = () => res(undefined); }); } catch { return undefined; } }
+async function fput(k, v) { try { const db = await fdb(); await new Promise((res) => { const tx = db.transaction('f', 'readwrite'); tx.objectStore('f').put(v, k); tx.oncomplete = res; tx.onerror = res; }); } catch { /* cache only */ } }
+export async function clearFiles(keepPrefix = '') { try { const db = await fdb(); await new Promise((res) => { const tx = db.transaction('f', 'readwrite'); const os = tx.objectStore('f'); const c = os.openCursor(); c.onsuccess = () => { const cur = c.result; if (!cur) return; if (!keepPrefix || !String(cur.key).startsWith(keepPrefix)) cur.delete(); cur.continue(); }; tx.oncomplete = res; tx.onerror = res; }); } catch { /* nothing */ } }
+export async function putFilePart(id, part, bytes) {
+  if (!S.keys.ops) throw new Error('Login பண்ணுங்க'); const blob = await Z.sealBytes(S.keys.ops, bytes);
+  if (blob.length > 1900000) throw new Error('Page ரொம்ப பெருசு'); await api('/files', { method: 'POST', body: { id, part, blob } }); await fput(id + ':' + part, blob);
+}
+export async function getFilePart(id, part) {
+  if (!S.keys.ops) throw new Error('Login பண்ணுங்க'); const k = id + ':' + part; let blob = await fget(k);
+  if (!blob) { blob = (await api(`/files?id=${encodeURIComponent(id)}&part=${part}`)).blob; await fput(k, blob); }
+  return Z.openBytes(S.keys.ops, blob);
+}
+export async function deleteFile(id) { await api('/files', { method: 'PUT', body: { id, part: 0, del: true } }); }

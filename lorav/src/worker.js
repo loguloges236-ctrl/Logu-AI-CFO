@@ -165,6 +165,18 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+  // ---------- files (catalog pages): sealed on the admin's phone with the business key — the server keeps only ciphertext ----------
+  if (p === '/files') {
+    const id = String((m === 'GET' ? url.searchParams.get('id') : body.id) || ''); const part = Number(m === 'GET' ? url.searchParams.get('part') : body.part);
+    if (!/^[A-Za-z0-9_-]{6,48}$/.test(id) || !(Number.isInteger(part) && part >= 0 && part < 500)) return bad('bad file id');
+    if (m === 'GET') { const r = await env.DB.prepare('SELECT blob FROM files WHERE id=? AND part=?').bind(id, part).first(); if (!r) return bad('இல்லை', 404); return json({ blob: r.blob }); }
+    if (!admin) return bad('Admin மட்டும்', 403);
+    if (m === 'POST') { const blob = String(body.blob || ''); if (!blob.startsWith('v1.') || blob.length > 1900000) return bad('File பெருசு / தப்பு');
+      await env.DB.prepare('INSERT INTO files(id,part,upd,by,blob) VALUES(?,?,?,?,?) ON CONFLICT(id,part) DO UPDATE SET blob=excluded.blob, upd=excluded.upd, by=excluded.by').bind(id, part, nowIso(), me.id, blob).run(); return json({ ok: true }); }
+    if (m === 'DELETE' || (m === 'PUT' && body.del)) { await env.DB.prepare('DELETE FROM files WHERE id=?').bind(id).run(); await audit(env, req, me.id, 'file_delete', 'catalog', id); return json({ ok: true }); }
+    return bad('bad method', 405);
+  }
+
   // ---------- users (admin) ----------
   if (p === '/users' && m === 'GET') {
     if (!admin) return bad('Admin மட்டும்', 403);

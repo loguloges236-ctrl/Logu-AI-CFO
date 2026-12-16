@@ -1,5 +1,5 @@
 // Lorav CFO — D1 schema (applied automatically on first request). Business data is only ever stored encrypted.
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   // users: login = email or mobile. Server keeps only a hash of the auth secret. pw_wrapped / priv_enc are sealed on the device.
@@ -17,4 +17,6 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS approvals (id INTEGER PRIMARY KEY, ts TEXT, user_id INTEGER, action TEXT, rec_id TEXT, kind TEXT, cls TEXT, blob TEXT, status TEXT, decided_by INTEGER, decided_ts TEXT)`,
   `CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id INTEGER, p256dh TEXT, auth TEXT, created TEXT)`,
   `CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, user_id INTEGER, at TEXT, blob TEXT)`,
+  // big files (catalog pages), one row per page, sealed on the admin's phone with the business key
+  `CREATE TABLE IF NOT EXISTS files (id TEXT NOT NULL, part INTEGER NOT NULL, upd TEXT, by INTEGER, blob TEXT, PRIMARY KEY(id, part))`,
 ];

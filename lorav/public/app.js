@@ -429,7 +429,7 @@ document.addEventListener('change', (e) => {
 // ---------- MORE ----------
 function morePage() {
   const s = setting(); const adm = isAdmin(R());
-  return `<div class="tiles">${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
+  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
   ${adm ? `<h2>🏢 Business விவரம் (bill-ல வரும்)</h2><div class="card">${form([{ k: 'business', label: 'Business பெயர்', val: s.business, full: true }, { k: 'gstin', label: 'GSTIN', val: s.gstin }, { k: 'state_code', label: 'State code', val: s.state_code || '33' }, { k: 'address', label: 'Address', val: s.address, full: true }, { k: 'phone', label: 'Phone', val: s.phone }, { k: 'email', label: 'Email', val: s.email },
     { k: 'bank_name', label: 'Bank', val: s.bank_name }, { k: 'bank_ac', label: 'A/c no', val: s.bank_ac }, { k: 'bank_ifsc', label: 'IFSC', val: s.bank_ifsc }, { k: 'upi', label: 'UPI ID (QR-க்கு)', val: s.upi }, { k: 'prefix', label: 'Bill prefix', val: s.prefix || 'LRV' },
     { k: 'terms', label: 'Bill கீழ வர்ற வரி', val: s.terms, full: true }, { k: 'summary_hour', label: 'Daily summary நேரம் (மணி 0-23, India)', type: 'number', val: s.summary_hour ?? 21 }], async (d) => { await saveRec('setting', { ...s, ...d, id: 'main' }); await St.api('/settings', { method: 'POST', body: { business: d.business } }).catch(() => {}); render(); })}</div>` : ''}
@@ -687,6 +687,65 @@ async function chatDoc(file, w) {
   w.textContent = `இது ${name}${detail}. சரி பார்த்து save பண்ணுங்க 👇`;
   $('#chat').classList.remove('on');
   if (d.inv) invSheet(d.inv, d.kind); else if (d.receipt) receiptPdfSheet(d.receipt, d.kind === 'receipt_in' ? 'in' : 'out'); else if (d.kind === 'statement') { STMT = { bank: '', rows: d.rows }; stmtSheet(); STMT.bank = $('#stmtbank').value; stmtShow(); } else importPreview(d.rows, d.kind);
+}
+
+// ---------- 📖 Catalog: pages are pictures made on the admin's phone, sealed with the business key ----------
+const catRec = () => D().catalog.find((x) => x.id === 'catalog-main');
+const CATURL = {};
+async function catPage(c, i) { const k = c.fid + ':' + i; if (!CATURL[k]) CATURL[k] = URL.createObjectURL(new Blob([await St.getFilePart(c.fid, i)], { type: 'image/jpeg' })); return CATURL[k]; }
+function catalogSheet() {
+  const c = catRec(); const adm = isAdmin(R());
+  sheet('📖 Catalog', `${adm ? `<button class="sec" style="width:100%;margin-bottom:8px" ${act(() => pickFile('.pdf,application/pdf', catalogUpload))}>📤 ${c ? 'புது catalog போடு (பழையது மாறும்)' : 'Catalog PDF போடு'}</button>` : ''}
+  ${c ? `<div class="small muted">${esc(c.name || '')} • ${c.pages} pages • ${esc(c.date || '')}</div><button class="sec" style="width:100%;margin:6px 0" ${act(() => catShare(null))}>📲 எல்லா pages-உம் அனுப்பு</button>
+  <div id="catpages">${Array.from({ length: c.pages }, (_, i) => `<div class="catpg" data-cp="${i}" style="aspect-ratio:${c.ratio || 0.707};background:var(--card, #f3f3f3);border-radius:10px;margin-bottom:10px;display:flex;align-items:center;justify-content:center"><span class="muted small">⏳ Page ${i + 1}</span></div>`).join('')}</div>`
+  : `<p class="muted">${adm ? 'இன்னும் catalog போடல. மேல இருக்குற button-ல PDF-ஐ போடுங்க.' : 'இன்னும் catalog போடல — Admin போடணும்.'}</p>`}`);
+  if (c) catLoad(c);
+}
+async function catLoad(c) {
+  const boxes = [...document.querySelectorAll('#catpages .catpg')]; const show = async (el) => {
+    if (el.dataset.done) return; el.dataset.done = '1'; const i = +el.dataset.cp;
+    try { const u = await catPage(c, i); el.innerHTML = `<img src="${u}" alt="Page ${i + 1}" style="width:100%;border-radius:10px;display:block" ${act(() => catZoom(c, i))}>`; el.style.background = 'none'; el.style.aspectRatio = ''; }
+    catch (e) { el.dataset.done = ''; el.innerHTML = `<span class="small">❌ ${esc(e.message)} <button class="sec" ${act(() => show(el))}>மறுபடி</button></span>`; }
+  };
+  if ('IntersectionObserver' in window) { const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); show(e.target); } }), { rootMargin: '600px' }); boxes.forEach((b) => io.observe(b)); }
+  else for (const b of boxes) await show(b);
+}
+function catZoom(c, i) {
+  document.getElementById('catz')?.remove(); let w = 100;
+  const z = document.createElement('div'); z.id = 'catz'; z.style.cssText = 'position:fixed;inset:0;z-index:9999;background:#000;display:flex;flex-direction:column';
+  z.innerHTML = `<div style="display:flex;gap:6px;padding:calc(env(safe-area-inset-top) + 8px) 8px 8px;background:#111"><button class="sec" data-z="-">➖</button><button class="sec" data-z="+">➕</button><button class="sec" data-z="p">◀</button><button class="sec" data-z="n">▶</button><button data-z="s">📲</button><span style="flex:1;color:#fff;align-self:center;text-align:center" id="catzn"></span><button class="sec" data-z="x">✕</button></div><div id="catzb" style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch"><img id="catzi" style="display:block;width:100%"></div>`;
+  document.body.appendChild(z);
+  const draw = async () => { $('#catzn').textContent = `${i + 1} / ${c.pages}`; $('#catzi').style.width = w + '%'; $('#catzi').src = await catPage(c, i).catch(() => ''); };
+  z.addEventListener('click', (e) => { const k = e.target.dataset?.z; if (!k) return; if (k === 'x') z.remove(); if (k === '+') { w = Math.min(400, w + 50); draw(); } if (k === '-') { w = Math.max(100, w - 50); draw(); } if (k === 'p' && i > 0) { i--; w = 100; draw(); } if (k === 'n' && i < c.pages - 1) { i++; w = 100; draw(); } if (k === 's') catShare(i).catch((er) => toast('❌ ' + er.message)); });
+  draw();
+}
+async function catShare(only) {
+  const c = catRec(); const idx = only === null ? Array.from({ length: c.pages }, (_, i) => i) : [only];
+  toast('⏳ தயார் பண்றேன்…'); const files = []; for (const i of idx) files.push(new File([await St.getFilePart(c.fid, i)], `Lorav-catalog-${i + 1}.jpg`, { type: 'image/jpeg' }));
+  const s = setting(); const text = `${s.business || 'LORAV'} — Catalog${s.phone ? ' • ' + s.phone : ''}`;
+  if (navigator.canShare && navigator.canShare({ files })) { try { await navigator.share({ files, text }); } catch (e) { if (e.name !== 'AbortError') throw e; } return; }
+  for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); }
+}
+async function catalogUpload(file) {
+  if (!isPdf(file)) throw new Error('PDF file போடுங்க');
+  let pdfjs; try { pdfjs = await import('/vendor/pdf.min.mjs'); } catch { throw new Error('PDF reader load ஆகல'); } pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
+  const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise; const old = catRec(); const fid = 'cat' + St.newId().replace(/[^A-Za-z0-9]/g, '').slice(0, 12);
+  sheet('📖 Catalog', '<div id="catup" class="muted">⏳ ஆரம்பிக்கிறேன்…</div><p class="small muted">App-ஐ மூடாதீங்க. ஒவ்வொரு page-உம் இந்த phone-லயே படமா மாறி, lock பண்ணி upload ஆகுது.</p>');
+  let ratio = 0.707;
+  for (let i = 0; i < doc.numPages; i++) {
+    $('#catup') && ($('#catup').textContent = `⏳ Page ${i + 1} / ${doc.numPages}…`);
+    const pg = await doc.getPage(i + 1); const v1 = pg.getViewport({ scale: 1 }); if (!i) ratio = Math.round((v1.width / v1.height) * 1000) / 1000;
+    let bytes = null;
+    for (const [wpx, q] of [[1400, 0.78], [1200, 0.66], [1000, 0.55]]) {
+      const vp = pg.getViewport({ scale: wpx / v1.width }); const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+      const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); await pg.render({ canvasContext: cx, viewport: vp }).promise;
+      const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', q)); cv.width = cv.height = 0; bytes = new Uint8Array(await blob.arrayBuffer()); if (bytes.length < 1300000) break;
+    }
+    await St.putFilePart(fid, i, bytes);
+  }
+  await saveRec('catalog', { id: 'catalog-main', fid, pages: doc.numPages, name: file.name.replace(/\.pdf$/i, ''), date: B.today(), ratio }, '✅ Catalog ready');
+  if (old?.fid && old.fid !== fid) { await St.deleteFile(old.fid).catch(() => {}); await St.clearFiles(fid); }
+  catalogSheet();
 }
 
 function labelsSheet() {

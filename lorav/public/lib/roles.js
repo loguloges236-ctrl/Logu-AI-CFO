@@ -17,6 +17,7 @@ export const KINDS = {
   cashclose: { cls: 'ops', label: 'Cash closing' },
   staffpay: { cls: 'fin', label: 'Salary / advance' },
   finsetting: { cls: 'fin', label: 'Private settings' },
+  catalog: { cls: 'ops', label: 'Catalog' },
 };
 export const ROLES = {
   admin: { label: 'Admin', ta: 'Main Admin', write: Object.keys(KINDS), fin: true, counters: true },
