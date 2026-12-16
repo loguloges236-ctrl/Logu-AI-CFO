@@ -6,6 +6,8 @@ on:
     branches: [lorav]
     paths: ['lorav/android/**', '.github/workflows/lorav-apk.yml']
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -32,6 +34,13 @@ jobs:
           yes | bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json || true
           yes | bubblewrap build --skipPwaValidation --manifest=./twa-manifest.json
           rm -f lorav.jks
+          cp app-release-signed.apk Lorav-CFO.apk
+      - name: Publish download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view lorav-apk >/dev/null 2>&1 || gh release create lorav-apk --target lorav --title 'Lorav CFO (Android)' --notes 'Staff Android app. Download Lorav-CFO.apk and install.'
+          gh release upload lorav-apk lorav/android/Lorav-CFO.apk --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: lorav-apk
