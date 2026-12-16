@@ -55,7 +55,7 @@ async function boot() {
   if (st.setup) return showSetup();
   showLogin(st);
 }
-function shell(html) { $('#app').innerHTML = `<div class="login"><img src="/apple-touch-icon.png" alt=""><h2 style="text-align:center;margin:0 0 4px">LORAV CFO</h2>${html}</div>`; }
+function shell(html) { $('#app').innerHTML = `<div class="login"><img src="/logo.png" alt=""><h2 style="text-align:center;margin:0 0 4px">LORAV CFO</h2>${html}</div>`; }
 function showSetup() {
   shell(`<p class="muted small" style="text-align:center">முதல் தடவை setup — நீங்க தான் Main Admin.</p>${form([
     { k: 'business', label: 'Business பெயர்', val: 'LORAV', full: true }, { k: 'name', label: 'உங்க பெயர்', val: 'Boss', full: true },
@@ -88,7 +88,7 @@ function showRequest(st, reset) {
 const TABS = () => [['home', '🏠', 'முகப்பு'], ...(can('bill') ? [['bill', '🧾', 'Bill']] : []), ['stock', '📦', 'Stock'], ...(can('customer') || money() ? [['party', '👥', 'Party']] : []), ['more', '☰', 'More']];
 function start() {
   TAB = (location.hash || '#home').slice(1).split('/')[0]; if (!TABS().some(([k]) => k === TAB) && !['users', 'approvals'].includes(TAB)) TAB = 'home';
-  $('#app').innerHTML = `<header><img src="/apple-touch-icon.png" alt=""><h1>${esc(setting().business || 'LORAV')} <span class="pill">${esc(R().map((r) => ROLES[r]?.label).join(', '))}</span></h1><span id="net" class="small"></span><button ${act(async () => { await St.sync(); render(); toast('Updated'); })}>↻</button></header>
+  $('#app').innerHTML = `<header><img src="/logo.png" alt=""><h1>${esc(setting().business || 'LORAV')} <span class="pill">${esc(R().map((r) => ROLES[r]?.label).join(', '))}</span></h1><span id="net" class="small"></span><button ${act(async () => { await St.sync(); render(); toast('Updated'); })}>↻</button></header>
   <main id="main"></main><button id="chatbtn">💬</button>
   <div id="chat"><header><h1>Lorav Chat</h1><button ${act(() => $('#chat').classList.remove('on'))}>மூடு</button></header><div class="msgs" id="msgs"><div class="m bot">வணக்கம் ${esc(me().name)} 🙏 "help" type பண்ணுங்க.</div></div><form id="chatf"><button type="button" class="sec" ${act(chatFile)} title="PDF / Excel">📎</button><input id="chatin" placeholder='"Abinaya 9W bulb 50 bill"' autocomplete="off"><button>➤</button></form></div>
   <nav>${TABS().map(([k, i, l]) => `<a href="#${k}" data-tab="${k}"><b>${i}</b>${l}</a>`).join('')}</nav><div id="printarea"></div>`;
@@ -248,7 +248,7 @@ function invoiceHtml(b) {
   const pend = b.cust ? B.customerBalances(D())[b.cust] || 0 : 0;
   const upi = s.upi && B.BILL_TYPES[b.type]?.ledger === 1 ? B.upiLink(s.upi, s.business, Math.max(0, pend) || b.total, b.no) : '';
   let qr = ''; if (upi) { const q = qrcode(0, 'M'); q.addData(upi); q.make(); qr = q.createSvgTag({ cellSize: 3, margin: 2, scalable: true }); }
-  return `<div id="inv"><div class="hdr"><div><h1>${esc(s.business || 'LORAV')}</h1><div class="muted">${esc(s.address || '')}</div><div class="muted">${esc(s.phone || '')} ${esc(s.email || '')}</div>${s.gstin ? `<div><b>GSTIN:</b> ${esc(s.gstin)}</div>` : ''}</div>
+  return `<div id="inv"><div class="hdr"><div style="display:flex;gap:10px;align-items:center"><img src="/logo.png" alt="" style="height:60px"><div><h1>${esc(s.business || 'LORAV')}</h1><div class="muted">${esc(s.address || '')}</div><div class="muted">${esc(s.phone || '')} ${esc(s.email || '')}</div>${s.gstin ? `<div><b>GSTIN:</b> ${esc(s.gstin)}</div>` : ''}</div></div>
   <div class="r"><b>${esc(B.BILL_TYPES[b.type]?.ta || '')}</b><div>No: <b>${esc(b.no)}</b></div><div>Date: ${esc(b.date.split('-').reverse().join('-'))}</div></div></div>
   <div><b>To:</b> ${esc(b.cust_name)}${c.address ? '<br>' + esc(c.address) : ''}${c.mobile ? '<br>📞 ' + esc(c.mobile) : ''}${c.gstin ? '<br>GSTIN: ' + esc(c.gstin) : ''}</div>
   <table style="margin-top:8px"><tr><th>#</th><th>Item</th><th>HSN</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">GST%</th><th class="r">Amount</th></tr>
@@ -298,7 +298,7 @@ function showReceipt(id) {
   const p = D().payment.find((x) => x.id === id); if (!p) return; const c = custOf(p.cust) || {}; const s = setting();
   const pend = B.customerBalances(D())[p.cust] || 0; const billNos = (p.bills || []).map((b) => D().bill.find((x) => x.id === b.bill)?.no).filter(Boolean);
   const kind = (p.bills || []).length ? ((p.bills || []).every((b) => B.billDues(D(), p.cust).every((d) => d.id !== b.bill)) ? 'FULL' : 'PART') : 'ADV';
-  const html = `<div id="inv"><div class="hdr"><div><h1>${esc(s.business || 'LORAV')}</h1><div class="muted">${esc(s.address || '')}</div>${s.gstin ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div><div class="r"><b>MONEY RECEIPT</b><div>No: <b>${esc(p.no)}</b></div><div>Date: ${esc(p.date.split('-').reverse().join('-'))}</div></div></div>
+  const html = `<div id="inv"><div class="hdr"><div style="display:flex;gap:10px;align-items:center"><img src="/logo.png" alt="" style="height:60px"><div><h1>${esc(s.business || 'LORAV')}</h1><div class="muted">${esc(s.address || '')}</div>${s.gstin ? `<div>GSTIN: ${esc(s.gstin)}</div>` : ''}</div><div class="r"><b>MONEY RECEIPT</b><div>No: <b>${esc(p.no)}</b></div><div>Date: ${esc(p.date.split('-').reverse().join('-'))}</div></div></div>
   <p>Received with thanks from <b>${esc(c.name || '')}</b></p><p>a sum of <b>${esc(B.inWords(p.amount))}</b></p><p>Pending Amount: <b>${pend > 0 ? esc(B.inWords(pend)) + ` (₹${f(pend)})` : 'Nil'}</b></p>
   <p>against <b>${kind}</b> Payment of Bill No. <b>${esc(billNos.join(', ') || '-')}</b> • by ${esc(p.mode)}${p.ref ? ' (' + esc(p.ref) + ')' : ''}</p>
   <div class="foot"><div style="font-size:22px;border:2px solid #0b4f3f;padding:4px 12px">Rs. ${f(p.amount)}/-</div><div>For ${esc(s.business || 'LORAV')}</div></div></div>`;
