@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: Build APK
@@ -22,6 +24,7 @@ jobs:
           BUBBLEWRAP_KEYSTORE_PASSWORD: ${{ secrets.LORAV_KEY_PASS }}
           BUBBLEWRAP_KEY_PASSWORD: ${{ secrets.LORAV_KEY_PASS }}
         run: |
+          if [ -z "$BUBBLEWRAP_KEYSTORE_PASSWORD" ]; then echo '::error::Repository secret LORAV_KEY_PASS is missing'; exit 1; fi
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in lorav.jks.enc -out lorav.jks -pass env:BUBBLEWRAP_KEYSTORE_PASSWORD
           npm i -g @bubblewrap/cli
           mkdir -p ~/.bubblewrap
