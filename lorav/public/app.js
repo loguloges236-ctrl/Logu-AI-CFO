@@ -169,7 +169,7 @@ function billPage() {
 }
 function newBill(draft = {}) {
   const s = setting();
-  BILL = { type: draft.type || 'invoice', date: B.today(), cust: draft.cust?.id || '', lines: draft.lines || [], paid: '', mode: 'cash', manual: false, no: '', note: '', inclusive: !!s.inclusive, gst: draft.gst ?? (draft.type || 'invoice') !== 'cash' };
+  BILL = { type: draft.type || 'invoice', date: B.today(), cust: draft.cust?.id || '', lines: draft.lines || [], paid: '', mode: 'cash', manual: false, no: '', note: '', inclusive: !!s.inclusive, gst: draft.gst ?? (draft.type || 'invoice') !== 'cash', dc: draft.dc || [] };
   if (draft.cust) BILL.cust_name = draft.cust.name;
 }
 const gstOn = () => (BILL.gst ?? BILL.gst_bill ?? BILL.type !== 'cash') !== false;
@@ -183,6 +183,7 @@ function billEditor() {
   const over = c && Number(c.limit) > 0 && bal + t.total > Number(c.limit);
   const old = c && Number(c.days) > 0 && B.billDues(D(), c.id).some((x) => B.ageDays(x.date) > Number(c.days));
   return `<div class="seg">${Object.entries(B.BILL_TYPES).map(([k, v]) => `<button class="${BILL.type === k ? '' : 'sec'}" ${act(() => { BILL.type = k; BILL.gst = k !== 'cash'; render(); })}>${esc(v.ta.split(' (')[0])}</button>`).join('')}</div>
+  ${(BILL.dc || []).length ? `<div class="alert green" style="margin-top:6px">🚚 Challan ${esc(BILL.dc.map((id) => D().bill.find((x) => x.id === id)?.no || '').join(', '))}-ஓட இணைஞ்சது — அந்த qty-க்கு stock மறுபடி குறையாது <button class="sec" style="padding:2px 8px" ${act(() => { BILL.dc = []; render(); })}>✕</button></div>` : ''}
   <div class="seg" style="margin-top:6px"><button class="${gstOn() ? '' : 'sec'}" ${act(() => { BILL.gst = true; render(); })}>✅ GST போடு</button><button class="${gstOn() ? 'sec' : ''}" ${act(() => { BILL.gst = false; render(); })}>❌ GST வேணாம்</button></div>
   <div class="card"><label class="small muted">1️⃣ Customer</label>
   <input id="bcust" list="custlist" placeholder="பெயர் / mobile type பண்ணுங்க" value="${esc(c?.name || BILL.cust_name || '')}"><datalist id="custlist">${D().customer.map((x) => `<option value="${esc(x.name)}">${esc(x.mobile || '')} ${esc(B.CUST_TYPES[x.type] || '')}</option>`).join('')}</datalist>
@@ -233,7 +234,12 @@ async function saveBill() {
   const t = billCalc(); const type = B.BILL_TYPES[BILL.type]; const s = setting();
   const no = BILL.no || await St.nextNo(type.series, BILL.type === 'invoice' ? s.prefix || 'LRV' : type.series).catch(() => 'OFF-' + Date.now().toString().slice(-6));
   const c = custOf(BILL.cust);
-  const bill = { type: BILL.type, no, date: BILL.date, cust: BILL.cust, cust_name: c?.name || BILL.cust_name || 'Cash', inter: BILL.inter, inclusive: BILL.inclusive, gst_bill: gstOn(), lines: BILL.lines.map((l) => ({ ...l, qty: Number(l.qty), rate: Number(l.rate), disc: Number(l.disc) || 0, gst: Number(l.gst) })), ...t, note: BILL.note, manual: !!BILL.no };
+  if (type.stock < 0 && BILL.type !== 'challan' && BILL.cust && !(BILL.dc || []).length) {
+    const st = B.dcStatus(D()); const ids = new Set(BILL.lines.map((l) => l.item));
+    const open = B.dcOpen(D(), BILL.cust, st).filter((d) => Object.entries(st.left[d.id]).some(([it, q]) => q > 0 && ids.has(it)));
+    if (open.length && confirm(`🚚 ${c?.name || ''}-க்கு ${open.length} Delivery Challan bill ஆகாம இருக்கு (${open.map((d) => d.no).join(', ')}).\n\nஇந்த bill அந்த delivery-க்கு தானா? "OK" அழுத்தினா stock மறுபடி குறையாது.`)) BILL.dc = open.map((d) => d.id);
+  }
+  const bill = { type: BILL.type, no, date: BILL.date, cust: BILL.cust, cust_name: c?.name || BILL.cust_name || 'Cash', inter: BILL.inter, inclusive: BILL.inclusive, gst_bill: gstOn(), lines: BILL.lines.map((l) => ({ ...l, qty: Number(l.qty), rate: Number(l.rate), disc: Number(l.disc) || 0, gst: Number(l.gst) })), ...t, note: BILL.note, manual: !!BILL.no, dc: BILL.type === 'challan' ? [] : BILL.dc || [] };
   delete bill.byRate; bill.tax_by_rate = t.byRate;
   const id = St.newId(); await saveRec('bill', { id, ...bill }, `✅ ${no} saved`);
   const cs0 = costs(); const lossLines = money() ? bill.lines.filter((l) => cs0[l.item] && Number(l.rate) * (1 - (l.disc || 0) / 100) / (bill.inclusive ? 1 + l.gst / 100 : 1) < cs0[l.item]) : [];
@@ -267,6 +273,9 @@ function showBill(id) {
   <div class="small muted" style="margin-top:6px">போட்டவர்: ${esc(b.created_by || '')}${b.updated_by && b.updated_by !== b.created_by ? ' • மாற்றியவர்: ' + esc(b.updated_by) : ''}</div>
   <div class="grid2" style="margin-top:10px"><button ${act(() => printInv(b))}>🖨️ Print / PDF</button><button ${act(() => shareInv(b, c))}>📲 WhatsApp</button>
   ${can('payment') && b.cust && B.BILL_TYPES[b.type]?.ledger === 1 ? `<button class="sec" ${act(() => paymentSheet(b.cust, b.id))}>💰 Payment</button>` : ''}
+  ${b.type === 'challan' ? (() => { const left = B.dcStatus(D()).left[b.id] || {}; const rest = (b.lines || []).map((l) => ({ ...l, qty: left[l.item] || 0 })).filter((l, i, a) => l.qty > 0 && a.findIndex((x) => x.item === l.item) === i);
+    return rest.length ? `<div class="alert yellow" style="grid-column:1/-1">🟡 Bill ஆகாதது: ${rest.map((l) => `${esc(l.name)} ${l.qty}`).join(', ')}</div>${can('bill') ? `<button style="grid-column:1/-1" ${act(() => { closeSheet(); newBill({ type: 'invoice', cust: c, lines: rest.map((l) => ({ ...l, rate: Number(l.rate) || (itemOf(l.item) && c ? B.rateFor(itemOf(l.item), c.type) : 0) })), dc: [b.id] }); location.hash = '#bill/new'; render(); })}>➡️ Bill ஆக்கு (stock மறுபடி குறையாது)</button>` : ''}` : '<div class="alert green" style="grid-column:1/-1">✅ முழுசா bill ஆயிடுச்சு</div>'; })() : ''}
+  ${b.dc?.length ? `<div class="small muted" style="grid-column:1/-1">🚚 Challan: ${esc(b.dc.map((id) => D().bill.find((x) => x.id === id)?.no || '').join(', '))}</div>` : ''}
   ${['estimate', 'order'].includes(b.type) && can('bill') ? `<button class="sec" ${act(() => { closeSheet(); newBill({ type: 'invoice', cust: c, lines: b.lines }); location.hash = '#bill/new'; render(); })}>➡️ Bill-ஆ மாத்து</button>` : ''}
   ${can('bill') ? `<button class="sec" ${act(() => { closeSheet(); BILL = { ...b, gst: b.gst_bill !== false, paid: '0', mode: 'credit', editId: b.id }; location.hash = '#bill/edit'; render(); })}>✏️ மாற்று</button><button class="sec" ${act(() => delRec('bill', b.id))}>🗑️ Delete</button>` : ''}</div>`);
 }
@@ -356,6 +365,7 @@ function customerView(id) {
   return `<a href="#party" class="small">← Party</a><h2>${esc(c.name)}</h2><div class="muted small">${esc(B.CUST_TYPES[c.type] || '')} • ${esc(c.mobile || '')} ${c.gstin ? '• ' + esc(c.gstin) : ''}${c.limit ? ` • limit ₹${f(c.limit)} / ${c.days || 0} நாள்` : ''}</div>
   <div class="grid2" style="margin:10px 0"><div class="stat"><div class="l">பாக்கி</div><div class="v ${bal > 0 ? 'neg' : 'pos'}">₹${f(bal)}</div></div>${prof}</div>
   <div class="grid2">${can('payment') ? `<button ${act(() => paymentSheet(id))}>💰 Payment</button>` : ''}${can('bill') ? `<button ${act(() => { newBill({ cust: c }); location.hash = '#bill/new'; })}>🧾 Bill</button>` : ''}${bal > 0 ? `<button class="sec" ${act(remind)}>📲 Reminder</button>` : ''}${can('customer') ? `<button class="sec" ${act(() => customerSheet(c))}>✏️ மாற்று</button>` : ''}</div>
+  ${(() => { const st = B.dcStatus(D()); const op = B.dcOpen(D(), id, st); return op.length ? `<h3>🚚 Bill ஆகாத challans (${op.length})</h3><div class="card">${op.map((d) => `<div class="row small" ${act(() => showBill(d.id))}><span class="grow">${esc(d.no)} • ${d.date}</span><span>${Object.entries(st.left[d.id]).filter(([, q]) => q > 0).map(([it, q]) => `${esc(itemOf(it)?.name || '')} ${q}`).join(', ')}</span></div>`).join('')}</div>` : ''; })()}
   ${dues.length ? `<h3>கட்டாத bills</h3><div class="card">${Object.entries(ag).map(([k, v]) => `<span class="pill ${k === '90+' && v ? 'bad' : k === '61-90' && v ? 'warn' : ''}">${k}: ₹${f(v)}</span> `).join('')}${dues.map((d) => `<div class="row small" ${act(() => showBill(d.id))}><span class="grow">${esc(d.no)} • ${d.date} (${B.ageDays(d.date)} நாள்)</span><b>₹${f(d.due)}</b></div>`).join('')}</div>` : ''}
   <h3>Ledger</h3><div class="card"><table><tr><th>தேதி</th><th>விவரம்</th><th>Dr</th><th>Cr</th><th>மீதி</th></tr>${led.map((r) => `<tr ${r.ref ? act(() => (D().bill.some((b) => b.id === r.ref) ? showBill(r.ref) : showReceipt(r.ref))) : ''}><td>${r.date}</td><td>${esc(r.what)}</td><td>${r.dr ? f(r.dr) : ''}</td><td>${r.cr ? f(r.cr) : ''}</td><td>${f(r.bal)}</td></tr>`).join('')}</table></div>`;
 }

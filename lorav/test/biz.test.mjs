@@ -85,3 +85,14 @@ test('Lorav landed cost: items + transport + packing + printing + all GST; marku
   assert.equal(B.lineMarkup({ qty: 1, rate: 100, disc: 10 }, 100).pct, -10);
   assert.equal(B.profitPct(25, 125, 100, 'markup'), 25);
 });
+
+test('delivery challan + bill for the same goods takes stock only once', () => {
+  const db = { item: [{ id: 'a', opening: 100 }], stockmove: [], bill: [
+    { id: 'c1', type: 'challan', date: '2026-12-01', cust: 'x', lines: [{ item: 'a', qty: 50 }] },
+    { id: 'b1', type: 'invoice', date: '2026-12-02', cust: 'x', dc: ['c1'], lines: [{ item: 'a', qty: 60 }] },
+  ] };
+  assert.equal(B.stockOf(db).a, 40); // 50 at challan + only the extra 10 at the bill
+  assert.equal(B.dcOpen(db, 'x').length, 0);
+  db.bill[1].lines[0].qty = 30; assert.equal(B.stockOf(db).a, 50); assert.equal(B.dcStatus(db).left.c1.a, 20); assert.equal(B.dcOpen(db, 'x').length, 1);
+  db.bill[1].dc = []; assert.equal(B.stockOf(db).a, 20); // not linked → taken twice
+});

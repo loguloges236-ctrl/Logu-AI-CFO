@@ -76,10 +76,22 @@ export function billProfit(bill, costs, mode = 'margin') {
 }
 
 // ---------- ledgers ----------
+// Delivery challans: stock leaves at the challan. A bill made for that delivery carries dc:[challan ids];
+// the qty it covers is not taken from stock again. left = what each challan still has to be billed.
+export function dcStatus(db) {
+  const left = {}; const cover = {};
+  for (const c of db.bill) if (c.type === 'challan') { left[c.id] = {}; for (const l of c.lines || []) if (l.item) left[c.id][l.item] = (left[c.id][l.item] || 0) + (Number(l.qty) || 0); }
+  const linked = db.bill.filter((b) => b.type !== 'challan' && Array.isArray(b.dc) && b.dc.length).sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id));
+  for (const b of linked) { cover[b.id] = {}; for (const l of b.lines || []) { if (!l.item) continue; let need = Number(l.qty) || 0;
+    for (const cid of b.dc) { const r = left[cid]?.[l.item] || 0; if (r <= 0 || need <= 0) continue; const u = Math.min(r, need); left[cid][l.item] = r - u; need -= u; cover[b.id][l.item] = (cover[b.id][l.item] || 0) + u; } } }
+  return { left, cover };
+}
+export const dcOpen = (db, cust, st = dcStatus(db)) => db.bill.filter((b) => b.type === 'challan' && (!cust || b.cust === cust) && Object.values(st.left[b.id] || {}).some((q) => q > 0));
 export function stockOf(db) {
-  const q = {}; for (const it of db.item) q[it.id] = Number(it.opening) || 0;
+  const q = {}; for (const it of db.item) q[it.id] = Number(it.opening) || 0; const st = dcStatus(db);
   for (const m of db.stockmove) q[m.item] = (q[m.item] || 0) + (Number(m.qty) || 0);
-  for (const b of db.bill) { const s = BILL_TYPES[b.type]?.stock || 0; if (!s) continue; for (const l of b.lines || []) if (l.item) q[l.item] = (q[l.item] || 0) + s * (Number(l.qty) || 0); }
+  for (const b of db.bill) { const s = BILL_TYPES[b.type]?.stock || 0; if (!s) continue; const cov = { ...(st.cover[b.id] || {}) };
+    for (const l of b.lines || []) { if (!l.item) continue; let n = Number(l.qty) || 0; if (s < 0 && cov[l.item]) { const u = Math.min(cov[l.item], n); cov[l.item] -= u; n -= u; } q[l.item] = (q[l.item] || 0) + s * n; } }
   return q;
 }
 export function customerBalances(db) {
