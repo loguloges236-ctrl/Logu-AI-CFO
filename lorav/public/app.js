@@ -169,19 +169,21 @@ function billPage() {
 }
 function newBill(draft = {}) {
   const s = setting();
-  BILL = { type: draft.type || 'invoice', date: B.today(), cust: draft.cust?.id || '', lines: draft.lines || [], paid: '', mode: 'cash', manual: false, no: '', note: '', inclusive: !!s.inclusive };
+  BILL = { type: draft.type || 'invoice', date: B.today(), cust: draft.cust?.id || '', lines: draft.lines || [], paid: '', mode: 'cash', manual: false, no: '', note: '', inclusive: !!s.inclusive, gst: draft.gst ?? (draft.type || 'invoice') !== 'cash' };
   if (draft.cust) BILL.cust_name = draft.cust.name;
 }
+const gstOn = () => (BILL.gst ?? BILL.gst_bill ?? BILL.type !== 'cash') !== false;
 function billCalc() {
   const c = custOf(BILL.cust); const s = setting();
   BILL.inter = !!(c?.state_code && s.state_code && c.state_code !== s.state_code);
-  return B.billTotals(BILL.lines, { inter: BILL.inter, inclusive: BILL.inclusive, gstBill: BILL.type !== 'cash' });
+  return B.billTotals(BILL.lines, { inter: BILL.inter, inclusive: BILL.inclusive, gstBill: gstOn() });
 }
 function billEditor() {
   const t = billCalc(); const c = custOf(BILL.cust); const cs = costs(); const bal = c ? B.customerBalances(D())[c.id] || 0 : 0;
   const over = c && Number(c.limit) > 0 && bal + t.total > Number(c.limit);
   const old = c && Number(c.days) > 0 && B.billDues(D(), c.id).some((x) => B.ageDays(x.date) > Number(c.days));
-  return `<div class="seg">${Object.entries(B.BILL_TYPES).map(([k, v]) => `<button class="${BILL.type === k ? '' : 'sec'}" ${act(() => { BILL.type = k; render(); })}>${esc(v.ta.split(' (')[0])}</button>`).join('')}</div>
+  return `<div class="seg">${Object.entries(B.BILL_TYPES).map(([k, v]) => `<button class="${BILL.type === k ? '' : 'sec'}" ${act(() => { BILL.type = k; BILL.gst = k !== 'cash'; render(); })}>${esc(v.ta.split(' (')[0])}</button>`).join('')}</div>
+  <div class="seg" style="margin-top:6px"><button class="${gstOn() ? '' : 'sec'}" ${act(() => { BILL.gst = true; render(); })}>✅ GST போடு</button><button class="${gstOn() ? 'sec' : ''}" ${act(() => { BILL.gst = false; render(); })}>❌ GST வேணாம்</button></div>
   <div class="card"><label class="small muted">1️⃣ Customer</label>
   <input id="bcust" list="custlist" placeholder="பெயர் / mobile type பண்ணுங்க" value="${esc(c?.name || BILL.cust_name || '')}"><datalist id="custlist">${D().customer.map((x) => `<option value="${esc(x.name)}">${esc(x.mobile || '')} ${esc(B.CUST_TYPES[x.type] || '')}</option>`).join('')}</datalist>
   ${c ? `<div class="small muted" style="margin-top:4px">${esc(B.CUST_TYPES[c.type] || '')} • பழைய பாக்கி ₹${f(bal)}${c.gstin ? ' • GSTIN ' + esc(c.gstin) : ''}${BILL.inter ? ' • IGST' : ''}</div>` : `<button class="sec" style="margin-top:6px" ${act(() => customerSheet(null, (nc) => { BILL.cust = nc.id; render(); }))}>➕ புது customer</button>`}
@@ -200,11 +202,11 @@ function billEditor() {
 const lineAmt = (l) => B.r2((Number(l.qty) || 0) * (Number(l.rate) || 0) * (1 - (Number(l.disc) || 0) / 100));
 function lineInfo(l) {
   if (!money()) return ''; const c = costs()[l.item]; if (!(c > 0)) return '<span class="muted">Landed cost இன்னும் இல்லை (purchase போட்டா வரும்)</span>';
-  const m = B.lineMarkup(l, c, BILL?.inclusive); const col = m.pct < 0 ? 'neg' : m.pct < 10 ? '' : 'pos';
+  const m = B.lineMarkup(gstOn() ? l : { ...l, gst: 0 }, c, BILL?.inclusive); const col = m.pct < 0 ? 'neg' : m.pct < 10 ? '' : 'pos';
   return `Landed ₹${f2(c)} • இவருக்கு ₹${f2(m.eff)} → <b class="${col}">${m.pct > 0 ? '+' : ''}${m.pct}%</b> ${m.pct < 0 ? '🔴 நஷ்டம்' : m.pct < 10 ? '🟡' : '🟢'} • லாபம் ₹${f(m.profit)}`;
 }
 function billTotHtml(t) {
-  return `<div class="tot"><span>Taxable</span><span>₹${f2(t.taxable)}</span></div>${t.igst ? `<div class="tot"><span>IGST</span><span>₹${f2(t.igst)}</span></div>` : `<div class="tot"><span>CGST</span><span>₹${f2(t.cgst)}</span></div><div class="tot"><span>SGST</span><span>₹${f2(t.sgst)}</span></div>`}<div class="tot"><span>Round off</span><span>${f2(t.round)}</span></div><div class="tot big"><span>மொத்தம்</span><span>₹${f(t.total)}</span></div>${money() ? (() => { const p = B.billProfit({ ...BILL, gst_bill: BILL.type !== 'cash' }, costs(), mode()); return `<div class="small ${p.profit >= 0 ? 'pos' : 'neg'}">Profit ₹${f(p.profit)} (${p.pct}%)${p.missing ? ` • ${p.missing} item-க்கு landed cost இல்லை` : ''}</div>`; })() : ''}`;
+  return `<div class="tot"><span>Taxable</span><span>₹${f2(t.taxable)}</span></div>${t.igst ? `<div class="tot"><span>IGST</span><span>₹${f2(t.igst)}</span></div>` : t.cgst || t.sgst ? `<div class="tot"><span>CGST</span><span>₹${f2(t.cgst)}</span></div><div class="tot"><span>SGST</span><span>₹${f2(t.sgst)}</span></div>` : '<div class="tot muted"><span>GST</span><span>இல்லை</span></div>'}<div class="tot"><span>Round off</span><span>${f2(t.round)}</span></div><div class="tot big"><span>மொத்தம்</span><span>₹${f(t.total)}</span></div>${money() ? (() => { const p = B.billProfit({ ...BILL, gst_bill: BILL.type !== 'cash' }, costs(), mode()); return `<div class="small ${p.profit >= 0 ? 'pos' : 'neg'}">Profit ₹${f(p.profit)} (${p.pct}%)${p.missing ? ` • ${p.missing} item-க்கு landed cost இல்லை` : ''}</div>`; })() : ''}`;
 }
 document.addEventListener('input', (e) => {
   const el = e.target;
@@ -231,7 +233,7 @@ async function saveBill() {
   const t = billCalc(); const type = B.BILL_TYPES[BILL.type]; const s = setting();
   const no = BILL.no || await St.nextNo(type.series, BILL.type === 'invoice' ? s.prefix || 'LRV' : type.series).catch(() => 'OFF-' + Date.now().toString().slice(-6));
   const c = custOf(BILL.cust);
-  const bill = { type: BILL.type, no, date: BILL.date, cust: BILL.cust, cust_name: c?.name || BILL.cust_name || 'Cash', inter: BILL.inter, inclusive: BILL.inclusive, gst_bill: BILL.type !== 'cash', lines: BILL.lines.map((l) => ({ ...l, qty: Number(l.qty), rate: Number(l.rate), disc: Number(l.disc) || 0, gst: Number(l.gst) })), ...t, note: BILL.note, manual: !!BILL.no };
+  const bill = { type: BILL.type, no, date: BILL.date, cust: BILL.cust, cust_name: c?.name || BILL.cust_name || 'Cash', inter: BILL.inter, inclusive: BILL.inclusive, gst_bill: gstOn(), lines: BILL.lines.map((l) => ({ ...l, qty: Number(l.qty), rate: Number(l.rate), disc: Number(l.disc) || 0, gst: Number(l.gst) })), ...t, note: BILL.note, manual: !!BILL.no };
   delete bill.byRate; bill.tax_by_rate = t.byRate;
   const id = St.newId(); await saveRec('bill', { id, ...bill }, `✅ ${no} saved`);
   const cs0 = costs(); const lossLines = money() ? bill.lines.filter((l) => cs0[l.item] && Number(l.rate) * (1 - (l.disc || 0) / 100) / (bill.inclusive ? 1 + l.gst / 100 : 1) < cs0[l.item]) : [];
@@ -249,7 +251,7 @@ function invoiceHtml(b) {
   const upi = s.upi && B.BILL_TYPES[b.type]?.ledger === 1 ? B.upiLink(s.upi, s.business, Math.max(0, pend) || b.total, b.no) : '';
   let qr = ''; if (upi) { const q = qrcode(0, 'M'); q.addData(upi); q.make(); qr = q.createSvgTag({ cellSize: 3, margin: 2, scalable: true }); }
   return `<div id="inv"><div class="hdr"><div style="display:flex;gap:10px;align-items:center"><img src="/logo.png" alt="" style="height:60px"><div><h1>${esc(s.business || 'LORAV')}</h1><div class="muted">${esc(s.address || '')}</div><div class="muted">${esc(s.phone || '')} ${esc(s.email || '')}</div>${s.gstin ? `<div><b>GSTIN:</b> ${esc(s.gstin)}</div>` : ''}</div></div>
-  <div class="r"><b>${esc(B.BILL_TYPES[b.type]?.ta || '')}</b><div>No: <b>${esc(b.no)}</b></div><div>Date: ${esc(b.date.split('-').reverse().join('-'))}</div></div></div>
+  <div class="r"><b>${esc(b.type === 'invoice' && b.gst_bill === false ? 'Invoice' : B.BILL_TYPES[b.type]?.ta || '')}</b><div>No: <b>${esc(b.no)}</b></div><div>Date: ${esc(b.date.split('-').reverse().join('-'))}</div></div></div>
   <div><b>To:</b> ${esc(b.cust_name)}${c.address ? '<br>' + esc(c.address) : ''}${c.mobile ? '<br>📞 ' + esc(c.mobile) : ''}${c.gstin ? '<br>GSTIN: ' + esc(c.gstin) : ''}</div>
   <table style="margin-top:8px"><tr><th>#</th><th>Item</th><th>HSN</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">GST%</th><th class="r">Amount</th></tr>
   ${b.lines.map((l, i) => { const lc = B.lineCalc(b.gst_bill === false ? { ...l, gst: 0 } : l, b.inter, b.inclusive); return `<tr><td>${i + 1}</td><td>${esc(l.name)}${l.disc ? ` <span class="muted">(-${l.disc}%)</span>` : ''}</td><td>${esc(l.hsn || '')}</td><td class="r">${l.qty} ${esc(l.unit || '')}</td><td class="r">${f2(l.rate)}</td><td class="r">${b.gst_bill === false ? '-' : l.gst}</td><td class="r">${f2(lc.taxable)}</td></tr>`; }).join('')}</table>
@@ -266,7 +268,7 @@ function showBill(id) {
   <div class="grid2" style="margin-top:10px"><button ${act(() => printInv(b))}>🖨️ Print / PDF</button><button ${act(() => shareInv(b, c))}>📲 WhatsApp</button>
   ${can('payment') && b.cust && B.BILL_TYPES[b.type]?.ledger === 1 ? `<button class="sec" ${act(() => paymentSheet(b.cust, b.id))}>💰 Payment</button>` : ''}
   ${['estimate', 'order'].includes(b.type) && can('bill') ? `<button class="sec" ${act(() => { closeSheet(); newBill({ type: 'invoice', cust: c, lines: b.lines }); location.hash = '#bill/new'; render(); })}>➡️ Bill-ஆ மாத்து</button>` : ''}
-  ${can('bill') ? `<button class="sec" ${act(() => { closeSheet(); BILL = { ...b, paid: '0', mode: 'credit', editId: b.id }; location.hash = '#bill/edit'; render(); })}>✏️ மாற்று</button><button class="sec" ${act(() => delRec('bill', b.id))}>🗑️ Delete</button>` : ''}</div>`);
+  ${can('bill') ? `<button class="sec" ${act(() => { closeSheet(); BILL = { ...b, gst: b.gst_bill !== false, paid: '0', mode: 'credit', editId: b.id }; location.hash = '#bill/edit'; render(); })}>✏️ மாற்று</button><button class="sec" ${act(() => delRec('bill', b.id))}>🗑️ Delete</button>` : ''}</div>`);
 }
 function printInv(b) { const pa = $('#printarea'); pa.innerHTML = invoiceHtml(b); document.body.classList.add('printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('printing'), 500); }, 100); }
 function shareInv(b, c) {
@@ -596,7 +598,7 @@ async function invGo() {
   if (mode === 'purchase') { PUR = { lines, charges: [{ name: 'Transport', amt: '', gst: 18 }, { name: 'Packing', amt: '', gst: 18 }, { name: 'Printing', amt: '', gst: 18 }, { name: 'Loading / unloading', amt: '', gst: 0 }], alloc: 'value', itc: true, supplier: pname, gstin, date, bill_no: v('ivn'), paid: '', mode: 'cash' }; INV = null; purchaseSheet(); toast('✅ சரி பார்த்து Save அழுத்துங்க'); return; }
   let c = D().customer.find((x) => (gstin && x.gstin === gstin) || x.name.toLowerCase() === pname.toLowerCase());
   if (!c && pname) { if (!can('customer')) throw new Error('Customer இல்லை'); c = { id: St.newId(), name: pname, gstin, state_code: gstin ? gstin.slice(0, 2) : setting().state_code || '33', type: 'dealer', mobile: '', area: '', address: '', limit: 0, days: 0, opening: 0 }; await St.save('customer', c); }
-  BILL = { type: 'invoice', date, cust: c?.id || '', cust_name: c?.name || pname, lines, paid: '', mode: 'credit', manual: true, no: v('ivn'), note: '', inclusive: false };
+  BILL = { type: 'invoice', date, cust: c?.id || '', cust_name: c?.name || pname, lines, paid: '', mode: 'credit', manual: true, no: v('ivn'), note: '', inclusive: false, gst: true };
   INV = null; closeSheet(); location.hash = '#bill/new'; render(); toast('✅ சரி பார்த்து Save அழுத்துங்க');
 }
 

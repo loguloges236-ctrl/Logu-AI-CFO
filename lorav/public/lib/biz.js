@@ -185,7 +185,7 @@ export function gstr1(db, s, ym) {
   const inMonth = (b) => b.date.slice(0, 7) === ym; const custs = Object.fromEntries(db.customer.map((c) => [c.id, c]));
   const out = { gstin: s.gstin || '', fp: ym.slice(5, 7) + ym.slice(0, 4), b2b: [], b2cs: [], cdnr: [], hsn: { data: [] } };
   const b2b = {}; const b2cs = {}; const hsn = {};
-  for (const b of db.bill.filter((x) => inMonth(x) && ['invoice', 'return'].includes(x.type))) {
+  for (const b of db.bill.filter((x) => inMonth(x) && ['invoice', 'return'].includes(x.type) && x.gst_bill !== false)) {
     const c = custs[b.cust] || {}; const pos = pos2(c.gstin || c.state_code, s.state_code); const items = {};
     for (const l of b.lines || []) {
       const lc = lineCalc(l, b.inter, b.inclusive); const rt = Number(l.gst) || 0; const sg = b.type === 'return' ? -1 : 1;
