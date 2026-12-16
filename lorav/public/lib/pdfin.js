@@ -131,5 +131,6 @@ export function detectDoc(lines, own = {}, stmtRows = []) {
   if (party.length > 1 && party[0].some((c) => /mobile|phone|contact|gstin|area|outstanding|balance|due/i.test(c)) && !party[0].some((c) => /mrp|stock|qty|hsn|dealer\s*rate/i.test(c))) return { kind: 'customer', rows: party };
   const items = pdfTable(lines, /item|product|description|particulars|name/i);
   if (items.length > 1 && items[0].some((c) => /mrp|rate|price|stock|qty|hsn|dealer|retail/i.test(c))) return { kind: 'item', rows: items };
+  if (/catalog|catalogue|price\s*list|product\s*range/i.test(all)) return { kind: 'catalog' };
   return { kind: 'unknown' };
 }

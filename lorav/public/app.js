@@ -679,6 +679,11 @@ async function chatDoc(file, w) {
     if (st.length >= 3) d = { kind: 'statement', rows: st };
     else { const hdr = (rows.find((r) => (r || []).some((c) => /name|item|party|customer|product/i.test(String(c)))) || []).map(String); d = { kind: hdr.some((c) => /mobile|phone|gstin|outstanding|area/i.test(c)) && !hdr.some((c) => /mrp|stock|hsn/i.test(c)) ? 'customer' : 'item', rows }; }
   }
+  if (d.kind === 'catalog') {
+    if (!isAdmin(R())) { w.textContent = 'இது 📖 Catalog. Catalog போட Admin-ஆல மட்டும் முடியும். More → 📖 Catalog-ல பாருங்க.'; return; }
+    if (catRec() && !confirm('இது 📖 Catalog. App-ல இருக்குற பழைய catalog-ஐ இதை வெச்சு மாத்தவா?')) { w.textContent = 'சரி, catalog மாத்தல.'; return; }
+    w.textContent = 'இது 📖 Catalog — app Catalog-ல சேர்க்கிறேன் ⏳'; $('#chat').classList.remove('on'); await catalogUpload(file); w.textContent = '✅ Catalog சேர்த்தாச்சு. More → 📖 Catalog-ல பாருங்க.'; return;
+  }
   if (d.kind === 'unknown') { w.textContent = 'இது என்ன document-னு புரியல 🤔 Purchase / Sales invoice, receipt, bank statement, item / stock list, party list மட்டும் படிக்க முடியும்.'; return; }
   const ok = { purchase: money(), statement: money(), receipt_out: money(), sale: can('bill'), receipt_in: can('payment'), item: can('item'), customer: can('customer') }[d.kind];
   if (!ok) { w.textContent = 'இதுக்கு உங்களுக்கு access இல்லை — Admin-கிட்ட கேளுங்க.'; return; }

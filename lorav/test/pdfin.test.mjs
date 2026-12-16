@@ -70,3 +70,7 @@ test('chat bot works out what a PDF is', () => {
   assert.equal(detectDoc([L([40, 'Account Statement']), L([40, 'Opening Balance 100.00'])], own, [{}, {}, {}]).kind, 'statement');
   assert.equal(parseReceipt([L([40, 'Amount: 500'])]).amount, 500);
 });
+
+test('a picture catalog PDF is recognised as the catalog', () => {
+  assert.equal(detectDoc([L([40, 'PRODUCT']), L([40, 'CATALOG']), L([40, 'Theni-625531'])], {}).kind, 'catalog');
+});
