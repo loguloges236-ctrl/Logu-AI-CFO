@@ -539,7 +539,7 @@ document.addEventListener('change', async (e) => {
 
 // ---------- Excel import, QR labels, camera scan ----------
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('load ' + src)); document.head.appendChild(sc); }); }
-function importPick(what) { const i = document.createElement('input'); i.type = 'file'; i.accept = '.xlsx,.xls,.csv,.pdf,application/pdf'; i.onchange = () => i.files[0] && importFile(i.files[0], what).catch((e) => toast('❌ ' + e.message)); i.click(); }
+function importPick(what) { pickFile('.xlsx,.xls,.csv,.pdf,application/pdf', (f) => importFile(f, what)); }
 async function importFile(file, what) {
   const rows = isPdf(file) ? pdfTable(await pdfLines(file), what === 'item' ? /item|product|description|particulars|name/i : /party|customer|shop|dealer|client|name/i) : await sheetRows(file, (r) => B.importRows(r, what).length);
   importPreview(rows, what);
@@ -555,7 +555,13 @@ function importPreview(rows, what) {
 }
 // ---------- PDF / Excel reading (on this phone only — the file never goes to the server) ----------
 const isPdf = (file) => /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
-function pickFile(accept, fn) { const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.onchange = () => i.files[0] && fn(i.files[0]).catch((e) => toast('❌ ' + e.message)); i.click(); }
+// iPhone Safari: the file box must sit in the page until a file is picked, or the pick is lost
+function pickFile(accept, fn) {
+  document.getElementById('pickf')?.remove();
+  const i = document.createElement('input'); i.type = 'file'; i.id = 'pickf'; i.accept = accept; i.style.cssText = 'position:fixed;left:-1000px;top:0;opacity:0;width:1px;height:1px';
+  i.addEventListener('change', async () => { const f = i.files && i.files[0]; if (!f) return; toast('⏳ ' + f.name + ' படிக்கிறேன்…'); try { await fn(f); } catch (e) { toast('❌ ' + (e.message || e)); } finally { i.remove(); } });
+  document.body.appendChild(i); i.click();
+}
 function csvRows(text) { return text.split(/\r?\n/).map((l) => { const r = []; let fld = ''; let q = false; for (const c of l) { if (q) { if (c === '"') q = false; else fld += c; } else if (c === '"') q = true; else if (c === ',') { r.push(fld); fld = ''; } else fld += c; } r.push(fld); return r; }); }
 async function sheetRows(file, score = (r) => r.length) {
   if (/\.csv$/i.test(file.name)) return csvRows(await file.text());
@@ -564,7 +570,7 @@ async function sheetRows(file, score = (r) => r.length) {
   return best;
 }
 async function pdfLines(file) {
-  const pdfjs = await import('/vendor/pdf.min.mjs'); pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
+  let pdfjs; try { pdfjs = await import('/vendor/pdf.min.mjs'); } catch (e) { throw new Error('PDF reader load ஆகல — internet சரி பார்த்து மறுபடி முயற்சி பண்ணுங்க'); } pdfjs.GlobalWorkerOptions.workerSrc = '/vendor/pdf.worker.min.mjs';
   const data = await file.arrayBuffer(); let doc;
   try { doc = await pdfjs.getDocument({ data: data.slice(0) }).promise; }
   catch (e) { if (!/password/i.test(e.name + e.message)) throw e; const pw = prompt('இந்த PDF-க்கு password இருக்கு:'); if (!pw) throw new Error('Password இல்லாம திறக்க முடியாது'); doc = await pdfjs.getDocument({ data: data.slice(0), password: pw }).promise; }
