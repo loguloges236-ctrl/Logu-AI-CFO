@@ -282,15 +282,7 @@ async function plan() {
 }
 
 // ---------- BUSINESS (Feature 2b) ----------
-// Lorav CFO (the shop app) lives inside Business: owner uses it here, staff use their own APK. Separate login + separate encrypted data.
-const LORAV_URL = location.hostname === 'localhost' || location.hostname === '127.0.0.1' ? 'http://localhost:8788' : 'https://lorav-cfo.82gpj92hfn.workers.dev';
-let BIZV = 'lorav';
 async function business() {
-  const seg = `<div class="seg" style="margin-bottom:10px"><button class="${BIZV === 'lorav' ? '' : 'sec'}" ${act(() => { BIZV = 'lorav'; render(); })}>🏪 Lorav CFO</button><button class="${BIZV === 'own' ? '' : 'sec'}" ${act(() => { BIZV = 'own'; render(); })}>📊 Summary</button></div>`;
-  if (BIZV === 'lorav') return seg + `<iframe id="loravf" src="${LORAV_URL}/" title="Lorav CFO" allow="publickey-credentials-get *; publickey-credentials-create *; clipboard-write; camera" style="width:100%;height:calc(100vh - 210px);border:0;border-radius:14px;background:#0b1220"></iframe><div class="muted small" style="margin-top:6px">Lorav-க்கு தனி login. Staff Android APK-ல use பண்ணுவாங்க. <a href="${LORAV_URL}/" target="_blank" rel="noopener">தனியா திற ↗</a></div>`;
-  return seg + await businessOwn();
-}
-async function businessOwn() {
   const [items, dues, moves] = await Promise.all([list('items'), list('dues'), list('stock_moves')]);
   const st = O.stock; const re = st.filter((s) => s.reorder); const names = Object.fromEntries(items.map((i) => [i.id, i.name]));
   const lv = St.S.data.meta.lorav;
