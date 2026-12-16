@@ -74,3 +74,16 @@ test('chat bot works out what a PDF is', () => {
 test('a picture catalog PDF is recognised as the catalog', () => {
   assert.equal(detectDoc([L([40, 'PRODUCT']), L([40, 'CATALOG']), L([40, 'Theni-625531'])], {}).kind, 'catalog');
 });
+
+import { findItem, addAlias, aliasItem } from '../public/lib/pdfin.js';
+test('supplier names: remember once, match next time', () => {
+  let items = [{ id: 'a', name: '9W LED Bulb' }, { id: 'b', name: '12W LED Bulb' }];
+  assert.equal(findItem('9W GAMMA BULB', items, 'Sri Murugan').how, 'guess');
+  items = [addAlias(items[0], '9 WATT GAMMA', 'Sri Murugan'), items[1]];
+  items[0] = addAlias(items[0], '9W ALPHA DOB', 'Kavin Traders');
+  assert.equal(findItem('9 Watt Gamma', items, 'Sri Murugan').item.id, 'a');
+  assert.equal(findItem('9W Alpha DOB', items, 'Kavin Traders').how, 'alias');
+  assert.equal(aliasItem('9w led bulb', items).id, 'a');
+  assert.equal(addAlias(items[0], '9 watt gamma', 'sri murugan'), null);
+  assert.equal(findItem('Ceiling Fan 48', items).item, null);
+});

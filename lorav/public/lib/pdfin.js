@@ -80,6 +80,19 @@ export function parseInvoice(lines, { own_gstin = '' } = {}) {
 
 // best existing item for a name from a bill (token overlap), or null
 const toks = (s) => String(s || '').toLowerCase().replace(/(\d+)\s*(w|watt|mm|sqmm|a|amp|m|mtr)\b/g, '$1$2').split(/[^a-z0-9]+/).filter((t) => t.length > 1 || /\d/.test(t));
+// supplier names: item.aliases = [{ n: 'LED LAMP 9W GAMMA', sup: 'sri murugan' }] — one item, many supplier names
+export const normName = (s) => String(s || '').toLowerCase().replace(/(\d+)\s*(w|watt|watts)\b/g, '$1w').replace(/[^a-z0-9]+/g, ' ').trim();
+export function aliasItem(name, items, sup = '') {
+  const n = normName(name); const sp = normName(sup); if (!n) return null; let any = null;
+  for (const it of items) { if (normName(it.name) === n) return it; for (const a of it.aliases || []) if (normName(a.n) === n) { if (!sp || normName(a.sup) === sp) return it; any = any || it; } }
+  return any;
+}
+// how a bill line found its item: 'alias' (remembered / same name), 'guess' (similar words — check), or none
+export function findItem(name, items, sup = '') { const a = aliasItem(name, items, sup); if (a) return { item: a, how: 'alias' }; const g = matchItem(name, items); return g ? { item: g, how: 'guess' } : { item: null, how: '' }; }
+export function addAlias(item, name, sup = '') {
+  const n = String(name || '').trim(); if (!n || normName(n) === normName(item.name)) return null; const al = [...(item.aliases || [])];
+  if (al.some((a) => normName(a.n) === normName(n) && normName(a.sup) === normName(sup))) return null; al.push({ n, sup: String(sup || '').trim() }); return { ...item, aliases: al };
+}
 export function matchItem(name, items) {
   const a = new Set(toks(name)); if (!a.size) return null; let best = null; let bs = 0;
   for (const it of items) { const exact = it.name.toLowerCase().trim() === String(name).toLowerCase().trim(); if (exact) return it;

@@ -4,7 +4,7 @@ import * as B from './lib/biz.js';
 import { ROLES, KINDS, canWrite, seesMoney, seesPrices, isAdmin } from './lib/roles.js';
 import { reply as chatReply } from './lib/chat.js';
 import qrcode from './vendor/qrcode.mjs';
-import { pdfTable, parseInvoice, matchItem, reconcile, detectDoc } from './lib/pdfin.js';
+import { pdfTable, parseInvoice, matchItem, reconcile, detectDoc, findItem, addAlias, aliasItem, normName } from './lib/pdfin.js';
 import { parsePdfLines, parseStatementRows, closingFromRows } from './lib/statement.js';
 
 const $ = (s) => document.querySelector(s);
@@ -226,7 +226,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target; if (!BILL) return;
   if (el.id === 'bcust') { const c = D().customer.find((x) => x.name.toLowerCase() === el.value.trim().toLowerCase()); if (c) { BILL.cust = c.id; BILL.lines = BILL.lines.map((l) => ({ ...l, rate: itemOf(l.item) ? B.rateFor(itemOf(l.item), c.type) : l.rate })); } else { BILL.cust = ''; BILL.cust_name = el.value.trim(); } render(); }
-  if (el.id === 'bitem') { const v = el.value.trim().toLowerCase(); el.value = ''; const it = D().item.find((i) => i.name.toLowerCase() === v || (i.barcode && i.barcode === v)); if (it) { const ex = BILL.lines.find((l) => l.item === it.id); if (ex) ex.qty = Number(ex.qty || 0) + 1; else BILL.lines.push({ item: it.id, name: it.name, hsn: it.hsn || '', unit: it.unit || 'pcs', qty: 1, rate: B.rateFor(it, custOf(BILL.cust)?.type), gst: Number(it.gst ?? 18), disc: 0 }); render(); setTimeout(() => $('#bitem')?.focus(), 50); } }
+  if (el.id === 'bitem') { const v = el.value.trim().toLowerCase(); el.value = ''; const it = D().item.find((i) => i.name.toLowerCase() === v || (i.barcode && i.barcode === v)) || aliasItem(v, D().item); if (it) { const ex = BILL.lines.find((l) => l.item === it.id); if (ex) ex.qty = Number(ex.qty || 0) + 1; else BILL.lines.push({ item: it.id, name: it.name, hsn: it.hsn || '', unit: it.unit || 'pcs', qty: 1, rate: B.rateFor(it, custOf(BILL.cust)?.type), gst: Number(it.gst ?? 18), disc: 0 }); render(); setTimeout(() => $('#bitem')?.focus(), 50); } }
   if (el.id === 'bmode') BILL.mode = el.value; if (el.id === 'bincl') { BILL.inclusive = el.checked; render(); }
 });
 async function saveBill() {
@@ -323,6 +323,11 @@ function stockPage() {
   <input id="itemq" type="search" placeholder="🔍 item / HSN / barcode" value="${esc(Q.item || '')}" style="margin-bottom:8px"><div class="card" id="itemlist2">${itemRows()}</div>
   ${D().stockcount.length && isAdmin(R()) ? `<h2>🔢 Stock count (கவனிக்க)</h2><div class="card">${D().stockcount.filter((c) => !c.applied).map((c) => { const st = B.stockOf(D()); const it = itemOf(c.item); const diff = Number(c.qty) - (st[c.item] || 0); return `<div class="row"><span class="grow">${esc(it?.name || '?')} • எண்ணினது ${c.qty} • app ${f(st[c.item] || 0)} <span class="${diff ? 'neg' : 'pos'}">(${diff > 0 ? '+' : ''}${f(diff)})</span><div class="muted small">${esc(c.created_by || '')} • ${c.date}</div></span>${diff ? `<button class="sec" ${act(async () => { await saveRec('stockmove', { date: B.today(), item: c.item, qty: diff, why: 'count', note: 'Stock count adjust' }); await saveRec('stockcount', { ...c, applied: true }); render(); })}>Apply</button>` : ''}</div>`; }).join('') || '<div class="muted">எல்லாம் சரி</div>'}</div>` : ''}`;
 }
+function aliasBlock(i) {
+  const al = i.aliases || []; const ed = can('item');
+  return `<h3>🏭 Supplier பெயர்கள் (${al.length})</h3><p class="small muted">Supplier bill-ல இந்த பெயர்கள்ல எது வந்தாலும் "${esc(i.name)}"-ஆவே எடுக்கும்.</p><div class="card">${al.map((a, k) => `<div class="row small"><span class="grow">${esc(a.n)}${a.sup ? ` <span class="muted">• ${esc(a.sup)}</span>` : ''}</span>${ed ? `<button class="sec" style="padding:2px 10px" ${act(async () => { await saveRec('item', { ...i, aliases: al.filter((_, x) => x !== k) }, '✅ நீக்கியாச்சு'); itemSheet(D().item.find((x) => x.id === i.id)); })}>✕</button>` : ''}</div>`).join('') || '<div class="muted small">இன்னும் இல்லை — supplier PDF போடும்போது தானா சேரும்.</div>'}
+  ${ed ? `<div style="display:flex;gap:6px;margin-top:8px"><input id="aln" placeholder="Supplier பெயர் (உதா: 9W GAMMA)" style="flex:2"><input id="als" list="alsup" placeholder="Supplier" style="flex:1"><datalist id="alsup">${D().supplier.map((x) => `<option value="${esc(x.name)}">`).join('')}</datalist><button ${act(async () => { const n = $('#aln').value.trim(); if (!n) throw new Error('பெயர் போடுங்க'); const other = aliasItem(n, D().item.filter((x) => x.id !== i.id)); if (other && normName(other.name) !== normName(n)) throw new Error(`இந்த பெயர் ஏற்கனவே "${other.name}"-க்கு இருக்கு`); const nx = addAlias(i, n, $('#als').value); if (!nx) throw new Error('ஏற்கனவே இருக்கு'); await saveRec('item', nx, '✅ சேர்த்தாச்சு'); itemSheet(D().item.find((x) => x.id === i.id)); })}>➕</button></div>` : ''}</div>`;
+}
 function itemSheet(i) {
   const cs = costs(); const st = B.stockOf(D());
   const ro = !can('item');
@@ -338,7 +343,7 @@ function itemSheet(i) {
     await saveRec('item', { ...it, id });
     if (money() && d.cost !== '' && Number(d.cost) !== cs[id]) await saveRec('itemcost', { id: 'cost-' + id, item: id, cost: Number(d.cost), date: B.today(), how: 'manual' });
     closeSheet(); render();
-  })}${i && can('item') ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => delRec('item', i.id))}>🗑️ Delete</button>` : ''}`);
+  })}${i ? aliasBlock(i) : ''}${i && can('item') ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => delRec('item', i.id))}>🗑️ Delete</button>` : ''}`);
 }
 function stockSheet() {
   sheet('📦 Stock உள்ள / வெளிய', form([{ k: 'item', label: 'Item', type: 'select', opts: D().item.map((i) => [i.id, i.name]), full: true }, { k: 'dir', label: 'என்ன', type: 'select', opts: [['in', '➕ உள்ள வந்தது'], ['out', '➖ வெளிய போனது'], ['damage', '💥 Damage'], ['warranty', '🔁 Warranty return (customer-கிட்ட இருந்து)'], ['replace', '📤 Supplier-க்கு replacement அனுப்பினது']] },
@@ -387,7 +392,7 @@ function purchaseSheet() {
   const LCO = { alloc: PUR.alloc, itc: true, gstInCost: true }; const lc = B.landedCost(PUR.lines, PUR.charges, LCO); const st = B.stockOf(D()); const cs = costs();
   const tot = B.billTotals(PUR.lines, {}); const ch = B.chargeTotals(PUR.charges); const extra = ch.amt;
   sheet('🚚 Purchase (landed cost)', `<button class="sec" style="width:100%;margin-bottom:8px" ${act(() => pickFile('.pdf,application/pdf', (fl) => invoiceFromPdf(fl, 'purchase')))}>📄 Supplier bill PDF-ல இருந்து எடு</button><div class="grid2"><input id="psup" list="suplist" placeholder="Supplier" value="${esc(PUR.supplier)}"><datalist id="suplist">${D().supplier.map((s) => `<option value="${esc(s.name)}">`).join('')}</datalist><input id="pbill" placeholder="Supplier bill no" value="${esc(PUR.bill_no)}"></div><input id="pgstin" placeholder="Supplier GSTIN (input credit-க்கு)" value="${esc(PUR.gstin || D().supplier.find((x) => x.name.toLowerCase() === PUR.supplier.trim().toLowerCase())?.gstin || '')}" style="margin-top:8px">
-  <input id="pitem" list="itemlist3" placeholder="➕ Item சேர்க்க" style="margin-top:8px"><datalist id="itemlist3">${D().item.map((i) => `<option value="${esc(i.name)}">`).join('')}</datalist>
+  <input id="pitem" list="itemlist3" placeholder="➕ Item சேர்க்க" style="margin-top:8px"><datalist id="itemlist3">${D().item.map((i) => `<option value="${esc(i.name)}">${(i.aliases || []).map((a) => `<option value="${esc(a.n)}" label="→ ${esc(i.name)}">`).join('')}`).join('')}</datalist>
   ${lc.map((l, i) => `<div class="line"><div class="top"><span class="grow">${esc(l.name)}</span><button class="x" ${act(() => { PUR.lines.splice(i, 1); purchaseSheet(); })}>✕</button></div><div class="nums"><label>Qty<input data-p="${i}" data-k="qty" type="number" value="${esc(l.qty)}"></label><label>Rate (GST இல்லாம)<input data-p="${i}" data-k="rate" type="number" value="${esc(l.rate)}"></label><label>GST %<input data-p="${i}" data-k="gst" type="number" value="${esc(l.gst)}"></label></div>
   <div class="small">Landed: <b>₹${f2(l.landed)}</b> / ${esc(l.unit || 'pcs')}${l.share ? ` (charges + GST ₹${f2(l.share)})` : ''}${l.gstPart ? ` (GST ₹${f2(l.gstPart / (Number(l.qty) || 1))})` : ''}${cs[l.item] ? ` • பழைய avg ₹${f2(cs[l.item])}` : ''}</div></div>`).join('')}
   <h3>கூடுதல் செலவு (GST இல்லாத தொகை + GST %)</h3>${PUR.charges.map((c, i) => `<div style="display:grid;grid-template-columns:1.4fr 1fr .8fr;gap:6px;margin-bottom:6px"><input data-c="${i}" data-k="name" value="${esc(c.name)}" placeholder="பெயர்"><input data-c="${i}" data-k="amt" type="number" inputmode="decimal" placeholder="₹" value="${esc(c.amt)}"><select data-c="${i}" data-k="gst">${[0, 5, 12, 18, 28].map((g) => `<option value="${g}" ${Number(c.gst ?? 0) === g ? 'selected' : ''}>GST ${g}%</option>`).join('')}</select></div>`).join('')}
@@ -421,7 +426,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target; if (!PUR) return;
   if (el.dataset.p !== undefined || el.dataset.c !== undefined) { const pos = el.closest('.sheetin')?.scrollTop; purchaseSheet(); const si = $('.sheetin'); if (si) si.scrollTop = pos; }
-  if (el.id === 'pitem') { const it = D().item.find((i) => i.name.toLowerCase() === el.value.trim().toLowerCase()); el.value = ''; if (it) { PUR.lines.push({ item: it.id, name: it.name, unit: it.unit, qty: 1, rate: costs()[it.id] || '', gst: it.gst ?? 18 }); purchaseSheet(); } }
+  if (el.id === 'pitem') { const it = D().item.find((i) => i.name.toLowerCase() === el.value.trim().toLowerCase()) || aliasItem(el.value, D().item); el.value = ''; if (it) { PUR.lines.push({ item: it.id, name: it.name, unit: it.unit, qty: 1, rate: costs()[it.id] || '', gst: it.gst ?? 18 }); purchaseSheet(); } }
   if (el.id === 'pmode') PUR.mode = el.value;
   if (el.id === 'palloc') { PUR.alloc = el.value; purchaseSheet(); } if (el.id === 'pitc') { PUR.itc = el.value === '1'; purchaseSheet(); }
 });
@@ -591,26 +596,32 @@ async function invoiceFromPdf(file, mode) { const r = parseInvoice(await pdfLine
 function invSheet(r, mode) {
   INV = { r, mode }; const pur = mode === 'purchase'; const list = pur ? D().supplier : D().customer;
   const party = list.find((x) => r.party_gstin && x.gstin === r.party_gstin) || list.find((x) => r.party && x.name.toLowerCase() === r.party.toLowerCase());
-  const lines = r.lines.map((l) => ({ ...l, match: matchItem(l.name, D().item) })); const calc = B.billTotals(lines.map((l) => ({ qty: l.qty, rate: l.rate, gst: l.gst, disc: l.disc })), {});
+  const supName = party?.name || r.party || ''; const lines = r.lines.map((l) => { const m = findItem(l.name, D().item, pur ? supName : ''); return { ...l, match: m.item, how: m.how }; }); INV.nw = new Set(); const calc = B.billTotals(lines.map((l) => ({ qty: l.qty, rate: l.rate, gst: l.gst, disc: l.disc })), {});
   const dup = r.bill_no && (pur ? D().purchase.some((p) => p.bill_no === r.bill_no && (!party || p.supplier === party.id)) : D().bill.some((b) => b.no === r.bill_no));
   sheet(pur ? '📄 Purchase invoice (PDF)' : '📄 Sales invoice (PDF)', `${dup ? '<div class="alert yellow">🟡 இந்த bill no ஏற்கனவே இருக்கு — duplicate-ஆ இருக்கலாம்</div>' : ''}
   <div class="grid2"><input id="ivp" list="ivplist" placeholder="${pur ? 'Supplier' : 'Customer'}" value="${esc(party?.name || r.party)}"><datalist id="ivplist">${list.map((x) => `<option value="${esc(x.name)}">`).join('')}</datalist><input id="ivg" placeholder="GSTIN" value="${esc(party?.gstin || r.party_gstin)}"></div>
   <div class="grid2" style="margin-top:6px"><input id="ivn" placeholder="Bill no" value="${esc(r.bill_no)}"><input id="ivd" type="date" value="${esc(r.date || B.today())}"></div>
   ${party ? '' : `<div class="small muted" style="margin-top:4px">🆕 புது ${pur ? 'supplier' : 'customer'}-ஆ சேரும்</div>`}<datalist id="ivitems">${D().item.map((i) => `<option value="${esc(i.name)}">`).join('')}</datalist>
-  ${lines.map((l, i) => `<div class="line"><div class="small muted">PDF: ${esc(l.name)} ${l.match ? '→ ✅ ' + esc(l.match.name) : '→ 🆕 புது item'}</div><input id="ivi${i}" list="ivitems" value="${esc(l.match?.name || l.name)}"><div class="nums"><label>Qty<input id="ivq${i}" type="number" value="${esc(l.qty)}"></label><label>Rate (GST இல்லாம)<input id="ivr${i}" type="number" value="${esc(l.rate)}"></label><label>GST %<input id="ivt${i}" type="number" value="${esc(l.gst)}"></label></div></div>`).join('')}
+  ${lines.map((l, i) => `<div class="line"><div class="small muted">${pur ? 'Supplier பெயர்' : 'PDF'}: <b>${esc(l.name)}</b></div><div class="small" id="ivh${i}">${l.how === 'alias' ? '✅ நம்ம item: ' + esc(l.match.name) : l.how === 'guess' ? '🟡 இது தானா? சரி பாருங்க' : '🔴 நம்ம item-ஐ select பண்ணுங்க, இல்லைன்னா 🆕'}</div><div style="display:flex;gap:6px"><input id="ivi${i}" list="ivitems" placeholder="நம்ம item…" value="${esc(l.match?.name || '')}" style="flex:1"><button class="sec" ${act(() => { $('#ivi' + i).value = l.name; INV.nw.add(i); $('#ivh' + i).textContent = '🆕 புது item-ஆ சேரும்'; })}>🆕</button></div><div class="nums"><label>Qty<input id="ivq${i}" type="number" value="${esc(l.qty)}"></label><label>Rate (GST இல்லாம)<input id="ivr${i}" type="number" value="${esc(l.rate)}"></label><label>GST %<input id="ivt${i}" type="number" value="${esc(l.gst)}"></label></div></div>`).join('')}
   <div class="card" style="margin-top:8px"><div class="tot"><span>கணக்கு (GST சேர்த்து)</span><span>₹${f(calc.total)}</span></div>${r.total ? `<div class="tot"><span>PDF-ல மொத்தம்</span><span>₹${f(r.total)}</span></div>${Math.abs(calc.total - r.total) > 2 ? `<div class="warn">⚠️ தொகை match ஆகல — rate / GST சரி பாருங்க${pur ? ' (transport மாதிரி charges அடுத்த screen-ல சேருங்க)' : ''}</div>` : ''}` : ''}</div>
   <button style="width:100%" ${act(invGo)}>➡️ ${pur ? 'Purchase' : 'Bill'} screen-க்கு கொண்டு போ</button>`);
 }
 async function invGo() {
-  const { r, mode } = INV; const v = (id) => String($('#' + id)?.value ?? '').trim(); const fresh = [];
+  const { r, mode } = INV; const v = (id) => String($('#' + id)?.value ?? '').trim(); const fresh = []; const link = [];
   const lines = r.lines.map((l, i) => {
-    const nm = v('ivi' + i); if (!nm) throw new Error('Item பெயர் காலியா இருக்கு'); const low = nm.toLowerCase();
-    let it = D().item.find((x) => x.name.toLowerCase() === low) || fresh.find((x) => x.name.toLowerCase() === low);
+    const nm = v('ivi' + i); if (!nm) throw new Error(`"${l.name}" — நம்ம item-ஐ select பண்ணுங்க, இல்லைன்னா 🆕 அழுத்துங்க`); const low = nm.toLowerCase();
+    let it = D().item.find((x) => x.name.toLowerCase() === low) || aliasItem(nm, D().item) || fresh.find((x) => x.name.toLowerCase() === low);
+    if (!it && !INV.nw.has(i)) throw new Error(`"${nm}" நம்ம item list-ல இல்லை — list-ல இருந்து select பண்ணுங்க, இல்லைன்னா 🆕 அழுத்துங்க`);
+    if (it && !fresh.includes(it)) link.push([it, l.name]);
     if (!it) { if (!can('item')) throw new Error(`"${nm}" item இல்லை — Admin / Stock keeper சேர்க்கணும்`); it = { id: St.newId(), name: nm, hsn: l.hsn || '', gst: Number(v('ivt' + i)) || 0, unit: l.unit || 'pcs', mrp: 0, rate: { retail: mode === 'sale' ? Number(v('ivr' + i)) || 0 : 0, dealer: 0, electrician: 0 }, min: 0, opening: 0, cat: '', barcode: '' }; fresh.push(it); }
     return { item: it.id, name: it.name, hsn: it.hsn || l.hsn || '', unit: it.unit || 'pcs', qty: Number(v('ivq' + i)) || 0, rate: Number(v('ivr' + i)) || 0, gst: Number(v('ivt' + i)) || 0, disc: Number(l.disc) || 0 };
   });
   if (fresh.length) await St.saveMany('item', fresh);
-  const pname = v('ivp'); const gstin = v('ivg').toUpperCase(); const date = v('ivd') || B.today();
+  const pname = v('ivp');
+  if (mode === 'purchase' && can('item')) { // remember this supplier's names for next time
+    const upd = new Map(); for (const [it, sn] of link) { const cur = upd.get(it.id) || it; const nx = addAlias(cur, sn, pname); if (nx) upd.set(it.id, nx); }
+    if (upd.size) { for (const x of upd.values()) await St.save('item', x); toast(`🧠 ${upd.size} supplier பெயர் நினைவுல வெச்சாச்சு`); }
+  } const gstin = v('ivg').toUpperCase(); const date = v('ivd') || B.today();
   if (mode === 'purchase') { PUR = { lines, charges: [{ name: 'Transport', amt: '', gst: 18 }, { name: 'Packing', amt: '', gst: 18 }, { name: 'Printing', amt: '', gst: 18 }, { name: 'Loading / unloading', amt: '', gst: 0 }], alloc: 'value', itc: true, supplier: pname, gstin, date, bill_no: v('ivn'), paid: '', mode: 'cash' }; INV = null; purchaseSheet(); toast('✅ சரி பார்த்து Save அழுத்துங்க'); return; }
   let c = D().customer.find((x) => (gstin && x.gstin === gstin) || x.name.toLowerCase() === pname.toLowerCase());
   if (!c && pname) { if (!can('customer')) throw new Error('Customer இல்லை'); c = { id: St.newId(), name: pname, gstin, state_code: gstin ? gstin.slice(0, 2) : setting().state_code || '33', type: 'dealer', mobile: '', area: '', address: '', limit: 0, days: 0, opening: 0 }; await St.save('customer', c); }
