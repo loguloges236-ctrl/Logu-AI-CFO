@@ -4,11 +4,11 @@ import { KINDS, ROLES, canRead } from './roles.js';
 import { fy } from './biz.js';
 
 const te = new TextEncoder();
-export const S = { token: '', me: null, keys: {}, priv: null, db: null, since: 0, online: true, outbox: [], pendingApproval: new Set() };
+export const S = { me: null, keys: {}, priv: null, db: null, since: 0, online: true, outbox: [], pendingApproval: new Set() };
 export const emptyDb = () => Object.fromEntries(Object.keys(KINDS).map((k) => [k, []]));
 
 export async function api(path, opt = {}) {
-  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-Lorav': '1', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  const r = await fetch('/api' + path, { method: opt.method || 'GET', headers: { 'Content-Type': 'application/json', 'X-Lorav': '1' }, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(data.error || 'Error ' + r.status); e.status = r.status; throw e; }
   return data;
@@ -66,12 +66,12 @@ export async function setupAdmin({ name, login, password, setupCode, business, u
   const body = { name, login, setup_code: setupCode, business, auth_bundle: bundle, grant };
   if (usePasskey) { const pk = await createPasskey('iPhone Face ID'); const s = await Z.splitSecret(pk.secret); body.passkey = { cred_id: pk.cred_id, auth: s.auth, wrapped: await Z.sealBytes(s.wrap, uk) }; }
   const r = await api('/auth/setup', { method: 'POST', body });
-  S.token = r.token || ''; S.me = r.me; S.db = emptyDb(); S.since = 0;
+  S.me = r.me; S.db = emptyDb(); S.since = 0;
   S.priv = await Z.openJson(await privKey(uk), bundle.priv_enc); await saveNotifyKey(S.priv).catch(() => {});
 }
 async function finishLogin(r, uk) {
   const priv = await Z.openJson(await privKey(uk), r.priv_enc);
-  await useGrant(priv, r.grant); S.priv = priv; S.me = r.me; S.token = r.token || '';
+  await useGrant(priv, r.grant); S.priv = priv; S.me = r.me;
   if (r.me.roles.includes('admin')) await saveNotifyKey(priv).catch(() => {});
   await loadAll();
 }
@@ -106,7 +106,7 @@ export async function addFaceId(password) {
   await api('/auth/passkeys', { method: 'POST', body: { cred_id: pk.cred_id, auth: p.auth, wrapped: await Z.sealBytes(p.wrap, uk), label: 'Face ID' } });
 }
 export async function logout() { try { await api('/auth/logout', { method: 'POST' }); } catch { /* offline */ } lock(); await idbClear(); }
-export function lock() { S.token = ''; S.me = null; S.keys = {}; S.priv = null; S.db = null; S.since = 0; }
+export function lock() { S.me = null; S.keys = {}; S.priv = null; S.db = null; S.since = 0; }
 
 // ---------- local encrypted cache (works offline; only ciphertext is kept on the phone) ----------
 function idb() { return new Promise((res, rej) => { const r = indexedDB.open('lorav', 1); r.onupgradeneeded = () => { r.result.createObjectStore('rows'); r.result.createObjectStore('kv'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }

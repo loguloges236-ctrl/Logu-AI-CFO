@@ -38,13 +38,10 @@ async function newSession(env, req, userId) {
   const tok = b64u(rand(32)); const days = 30; const exp = new Date(Date.now() + days * 86400000).toISOString();
   await env.DB.prepare('INSERT INTO sessions(token_hash,user_id,created,expires,ua) VALUES(?,?,?,?,?)').bind(await sha(tok), userId, nowIso(), exp, (req.headers.get('User-Agent') || '').slice(0, 200)).run();
   await env.DB.prepare('UPDATE users SET last_login=? WHERE id=?').bind(nowIso(), userId).run();
-  lastToken = tok;
   return `lorav_s=${tok}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${days * 86400}`;
 }
-let lastToken = '';
 async function sessionUser(env, req) {
-  // cookie for the normal app; "Bearer" token when Lorav is opened inside Logu AI CFO (iPhone blocks cookies there)
-  const auth = req.headers.get('Authorization') || ''; const tok = /^Bearer [A-Za-z0-9_-]{20,}$/.test(auth) ? auth.slice(7) : cookie(req, 'lorav_s'); if (!tok) return null;
+  const tok = cookie(req, 'lorav_s'); if (!tok) return null;
   const s = await env.DB.prepare('SELECT user_id, expires FROM sessions WHERE token_hash=?').bind(await sha(tok)).first();
   if (!s || s.expires < nowIso()) return null;
   const u = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(s.user_id).first();
@@ -92,7 +89,7 @@ async function api(req, env, url) {
     if (body.passkey?.cred_id) await env.DB.prepare('INSERT INTO passkeys(cred_id,user_id,auth_hash,wrapped,label,created) VALUES(?,?,?,?,?,?)').bind(body.passkey.cred_id, id, await sha(body.passkey.auth), body.passkey.wrapped, 'iPhone Face ID', nowIso()).run();
     await setSetting(env, 'max_users', 5); await setSetting(env, 'business_name', String(body.business || 'LORAV').slice(0, 60));
     await audit(env, req, id, 'setup');
-    { const ck = await newSession(env, req, id); return json({ ok: true, token: lastToken, me: { id, name: body.name || 'Boss', roles: ['admin'] } }, 200, { 'Set-Cookie': ck }); }
+    return json({ ok: true, me: { id, name: body.name || 'Boss', roles: ['admin'] } }, 200, { 'Set-Cookie': await newSession(env, req, id) });
   }
   // password login step 1: salt for this login (a fake but stable salt for unknown logins, so nobody can probe who exists)
   if (p === '/auth/salt' && m === 'POST') {
@@ -120,8 +117,7 @@ async function api(req, env, url) {
     await env.DB.prepare('DELETE FROM login_fail WHERE ts<?').bind(since).run();
     await audit(env, req, u.id, 'login');
     if (!isAdmin(u)) { try { await pushAdmins(env, { title: '🔐 Lorav — login', body: `${u.name || u.login} • ${device(ua)}`, url: '/#more' }); } catch { /* best effort */ } }
-    const ck = await newSession(env, req, u.id);
-    return json({ token: lastToken, me: { id: u.id, name: u.name, login: u.login, roles: roles(u) }, wrapped, priv_enc: u.priv_enc, grant: u.grant_blob, pub_jwk: JSON.parse(u.pub_jwk) }, 200, { 'Set-Cookie': ck });
+    return json({ me: { id: u.id, name: u.name, login: u.login, roles: roles(u) }, wrapped, priv_enc: u.priv_enc, grant: u.grant_blob, pub_jwk: JSON.parse(u.pub_jwk) }, 200, { 'Set-Cookie': await newSession(env, req, u.id) });
   }
   // staff: ask for access (new) or ask for a password reset (existing login) — both wait for the admin
   if (p === '/auth/request' && m === 'POST') {
@@ -155,7 +151,7 @@ async function api(req, env, url) {
   const myRoles = roles(me); const admin = myRoles.includes('admin');
 
   if (p === '/me') return json({ id: me.id, name: me.name, login: me.login, roles: myRoles, business: (await getSetting(env, 'business_name')) || 'LORAV', max_users: (await getSetting(env, 'max_users')) ?? 5 });
-  if (p === '/auth/logout' && m === 'POST') { const ah = req.headers.get('Authorization') || ''; const t = ah.startsWith('Bearer ') ? ah.slice(7) : cookie(req, 'lorav_s'); if (t) await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(t)).run(); return json({ ok: true }, 200, { 'Set-Cookie': 'lorav_s=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0' }); }
+  if (p === '/auth/logout' && m === 'POST') { const t = cookie(req, 'lorav_s'); if (t) await env.DB.prepare('DELETE FROM sessions WHERE token_hash=?').bind(await sha(t)).run(); return json({ ok: true }, 200, { 'Set-Cookie': 'lorav_s=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0' }); }
   if (p === '/auth/password' && m === 'POST') {
     if (!eq(await sha(String(body.old_auth || '')), me.auth_hash)) return bad('பழைய password தப்பு', 401);
     if (!body.salt || !(body.iter >= 100000) || !body.auth || !String(body.pw_wrapped).startsWith('v1.')) return bad('data இல்லை');
