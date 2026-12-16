@@ -17,7 +17,7 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-36 build-tools;36.1.0'
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
       - name: Build APK
@@ -28,7 +28,9 @@ jobs:
         run: |
           if [ -z "$BUBBLEWRAP_KEYSTORE_PASSWORD" ]; then echo '::error::Repository secret LORAV_KEY_PASS is missing'; exit 1; fi
           openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in lorav.jks.enc -out lorav.jks -pass env:BUBBLEWRAP_KEYSTORE_PASSWORD
-          npm i -g @bubblewrap/cli
+          npm i -g @bubblewrap/cli@1.28.1
+          # bubblewrap looks for <sdk>/tools/bin/sdkmanager; point it at the installed command-line tools
+          CT=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/ | sort -V | tail -1); [ -e "$ANDROID_HOME/tools" ] || ln -s "$CT" "$ANDROID_HOME/tools"
           mkdir -p ~/.bubblewrap
           echo "{\"jdkPath\":\"$JAVA_HOME\",\"androidSdkPath\":\"$ANDROID_HOME\"}" > ~/.bubblewrap/config.json
           yes | bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json || true
