@@ -228,6 +228,15 @@ export function payDebt(debt, amountInr) {
 }
 
 // ---------- inbox: SMS + Dhan sealed by server to our public key ----------
+const qarBank = () => S.data.assets.find((x) => x.name === 'Bank (QAR)') || S.data.assets.find((x) => x.currency === 'QAR' && ['cash', 'savings'].includes(x.kind));
+// one time: Qatar bank SMS entries that never moved the QAR account (after its last balance, or from yesterday on when it has none)
+function fixQarSms() {
+  if (S.data.meta.qarfix1) return []; S.data.meta.qarfix1 = 1; const dirty = ['meta']; const a = qarBank(); if (!a) return dirty;
+  const y = new Date(Date.now() - 86400000).toISOString().slice(0, 10); const from = a.bal_date || y;
+  for (const t of S.data.txns) { if (!['mail', 'sms'].includes(t.source) || t.currency !== 'QAR' || t.account || t.bal_adj || !(a.bal_date ? t.date > from : t.date >= from)) continue;
+    a.value = Math.round((a.value + (t.kind === 'in' ? t.amount : -t.amount)) * 100) / 100; t.bal_adj = a.id; t.account = a.id; dirty.push('assets', 'txns'); }
+  return dirty;
+}
 // one time: mail entries that came after the account's last bank balance but never moved it (before the fix above)
 function fixMailBalances() {
   if (S.data.meta.balfix1) return []; const dirty = ['meta']; S.data.meta.balfix1 = 1;
@@ -236,7 +245,7 @@ function fixMailBalances() {
   return dirty;
 }
 export async function processInbox() {
-  const fx = fixMailBalances(); if (fx.length) await save([...new Set(fx)]);
+  const fx = [...fixMailBalances(), ...fixQarSms()]; if (fx.length) await save([...new Set(fx)]);
   const items = await api('/inbox'); if (!items.length) return 0;
   const dirty = []; const done = []; let n = 0;
   for (const it of items) {
@@ -251,6 +260,9 @@ export async function processInbox() {
         const s = parseBankSms(v.text);
         if (s) {
           let acc = s.last4 ? S.data.assets.find((a) => a.last4 && a.last4 === s.last4) : null;
+          if (!acc && s.currency === 'QAR') { // Qatar bank SMS: it is the "Bank (QAR)" account the owner keeps; link its card / a/c digits the first time
+            acc = qarBank(); if (acc && s.last4 && !acc.last4) { acc.last4 = s.last4; dirty.push('assets'); }
+          }
           if (s.last4 && !acc) { // first mail from a new account: create it automatically (Plan → சொத்து-ல பெயர் மாத்திக்கலாம்)
             acc = pushRow('assets', { name: `Bank ••${s.last4}`, area: 'personal', kind: 'savings', value: s.balance ?? 0, currency: s.currency, last4: s.last4, note: 'auto from bank mail' }, dirty, { bal_date: s.balance !== null ? v.date || '' : '' });
             dirty.push('assets');
