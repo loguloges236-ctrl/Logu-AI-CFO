@@ -49,6 +49,22 @@ export function toInr(amount, currency, fx) {
   return currency === 'QAR' ? round(amount * fx, 2) : round(amount, 2);
 }
 
+// money moved between the owner's own accounts (NRE → NRO, NRO → Current…) is not spend or income:
+// an "out" from one account and an "in" to another, same amount and currency, within 2 days
+export function selfTransfers(txns) {
+  const ids = new Set(); const used = new Set(); const day = (d) => Date.parse(d + 'T00:00:00Z') / 86400000;
+  const ins = txns.filter((t) => t.kind === 'in' && t.account);
+  for (const o of txns) { if (o.kind !== 'out' || !o.account) continue;
+    const m = ins.find((i) => !used.has(i.id) && i.account !== o.account && i.currency === o.currency && Math.abs(i.amount - o.amount) < 0.5 && Math.abs(day(i.date) - day(o.date)) <= 2);
+    if (m) { used.add(m.id); ids.add(o.id); ids.add(m.id); } }
+  return ids;
+}
+// what counts: entries after the owner's fresh start, without own-account transfers
+export function liveTxns(txns, fresh) {
+  const self = selfTransfers(txns);
+  return txns.filter((t) => (!fresh || (t.id > fresh.id && t.date >= fresh.date)) && !self.has(t.id));
+}
+
 // ---------- Feature 1: dashboard ----------
 export function monthSummary(txns, month) {
   const areas = { personal: { in: 0, out: 0 }, business: { in: 0, out: 0 }, trading: { in: 0, out: 0 } };

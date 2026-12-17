@@ -260,3 +260,17 @@ test('daily summary: wanted vs unwanted, advice', async () => {
   assert.ok(s.advice.some((a) => /minus/.test(a))); assert.ok(s.advice.some((a) => /தேவையில்லாத/.test(a))); assert.ok(s.advice.some((a) => /shopping/.test(a)));
   assert.ok(/India மொத்தம் ₹9,381/.test(summaryText(s)));
 });
+
+test('own-account transfers and entries before a fresh start do not count', async () => {
+  const C = await import('../public/lib/calc.js');
+  const tx = [
+    { id: 1, date: '2026-12-10', kind: 'out', amount: 500, currency: 'INR', account: 1 },
+    { id: 2, date: '2026-12-17', kind: 'out', amount: 6000, currency: 'INR', account: 1 },
+    { id: 3, date: '2026-12-17', kind: 'in', amount: 6000, currency: 'INR', account: 2 },
+    { id: 4, date: '2026-12-17', kind: 'out', amount: 250, currency: 'INR', account: 2 },
+    { id: 5, date: '2026-12-17', kind: 'out', amount: 40, currency: 'QAR' },
+  ];
+  assert.deepEqual([...C.selfTransfers(tx)].sort(), [2, 3]);
+  assert.deepEqual(C.liveTxns(tx).map((t) => t.id), [1, 4, 5]);
+  assert.deepEqual(C.liveTxns(tx, { id: 4, date: '2026-12-17' }).map((t) => t.id), [5]);
+});

@@ -5,7 +5,7 @@ import { parseStatementRows, parsePdfLines, toTxns, accountInfo, closingFromRows
 import { parseReceipt, parseNoteLines } from './lib/receipt.js';
 import { prepImage } from './lib/ocrprep.js';
 import { parseChatEntry } from './lib/text.js';
-import { monthSummary, fmt as fmtI, summaryText } from './lib/calc.js';
+import { monthSummary, fmt as fmtI, summaryText, selfTransfers } from './lib/calc.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => { const v = Math.round(Number(n) || 0); const neg = v < 0; const s = String(Math.abs(v)); const l3 = s.slice(-3); const r = s.slice(0, -3); return (neg ? '-' : '') + (r ? r.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + l3 : l3); };
@@ -186,15 +186,18 @@ function curList(cur) {
 
 
 // entries list: last 5 by default, search box, "View all"
-let TXQ = ''; let TXALL = false;
-function txRow(t) { return `<div class="row"><div class="grow"><div class="t">${esc(t.note || t.category || '-')}</div><div class="muted small">#${t.id} • ${t.date} • ${t.area} • ${t.source}${t.account ? ' • ' + esc((St.S.data.assets.find((a) => a.id === t.account) || {}).name || '') : ''}${t.recon === 'ok' ? ' • ✅ statement-ல உறுதி' : t.recon === 'not_in_stmt' ? ' • <span class="neg">⚠️ statement-ல இல்லை</span>' : t.recon === 'stmt_only' ? ' • 🏦 mail வரல' : ''}</div></div><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${t.currency === 'QAR' ? 'QAR ' + fmt(t.amount) : '₹' + fmt(t.amount)}</b><button class="x" ${act(() => editTxn(t.id))}>✏️</button>${del('txns', t.id)}</div>`; }
+let TXQ = ''; let TXALL = false; let TXOLD = false; let SELF = new Set();
+const isOld = (t) => { const fr = St.S.data.meta.fresh; return !!fr && !(t.id > fr.id && t.date >= fr.date); };
+function txRow(t) { return `<div class="row"${isOld(t) ? ' style="opacity:.5"' : ''}><div class="grow"><div class="t">${SELF.has(t.id) ? '🔁 ' : ''}${esc(t.note || t.category || '-')}</div><div class="muted small">#${t.id} • ${t.date} • ${t.area} • ${t.source === 'gap' ? 'SMS வராதது (balance-ல இருந்து)' : t.source}${SELF.has(t.id) ? ' • சொந்த account transfer (செலவு இல்லை)' : ''}${t.account ? ' • ' + esc((St.S.data.assets.find((a) => a.id === t.account) || {}).name || '') : ''}${t.recon === 'ok' ? ' • ✅ statement-ல உறுதி' : t.recon === 'not_in_stmt' ? ' • <span class="neg">⚠️ statement-ல இல்லை</span>' : t.recon === 'stmt_only' ? ' • 🏦 mail வரல' : ''}</div></div><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '-'}${t.currency === 'QAR' ? 'QAR ' + fmt(t.amount) : '₹' + fmt(t.amount)}</b><button class="x" ${act(() => editTxn(t.id))}>✏️</button>${del('txns', t.id)}</div>`; }
 function txRows() {
   const q = TXQ.trim().toLowerCase().replace(/^#/, '');
-  let tx = [...St.S.data.txns].sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+  SELF = selfTransfers(St.S.data.txns); const oldN = St.S.data.txns.filter(isOld).length;
+  let tx = [...St.S.data.txns].filter((t) => TXOLD || !isOld(t)).sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
   if (q) tx = tx.filter((t) => String(t.id) === q || [t.note, t.category, t.date, t.area, t.source, String(t.amount), (St.S.data.assets.find((a) => a.id === t.account) || {}).name].some((x) => String(x || '').toLowerCase().includes(q)));
   const shown = TXALL || q ? tx.slice(0, 300) : tx.slice(0, 5);
   return (shown.map(txRow).join('') || `<div class="muted">${q ? 'கிடைக்கல' : 'இன்னும் entry இல்லை'}</div>`) +
-    (tx.length > shown.length || TXALL ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => { TXALL = !TXALL; $('#txlist').innerHTML = txRows(); })}>${TXALL ? '⬆️ கடைசி 5 மட்டும்' : `📋 View all (${tx.length})`}</button>` : '');
+    (tx.length > shown.length || TXALL ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => { TXALL = !TXALL; $('#txlist').innerHTML = txRows(); })}>${TXALL ? '⬆️ கடைசி 5 மட்டும்' : `📋 View all (${tx.length})`}</button>` : '') +
+    (oldN ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => { TXOLD = !TXOLD; TXALL = TXOLD; $('#txlist').innerHTML = txRows(); })}>${TXOLD ? '🙈 பழைய entries மறை' : `📦 Fresh start-க்கு முன்னாடி உள்ள entries (${oldN}) — கணக்குல சேராது`}</button>` : '');
 }
 document.addEventListener('input', (e) => { if (e.target.id === 'txq') { TXQ = e.target.value; const l = $('#txlist'); if (l) l.innerHTML = txRows(); } });
 // bank accounts: balance of each account, edit balance, delete a wrong one
@@ -206,7 +209,8 @@ function accountsCard() {
   if (!accs.length) return '';
   const sym = (n, c) => (n < 0 ? '-' : '') + (c === 'QAR' ? 'QAR ' : '₹') + fmt(Math.abs(n));
   const tot = (c) => accs.filter((a) => a.currency === c).reduce((x, a) => x + a.value, 0);
-  return `<h2>🏦 Bank accounts</h2><div class="card">${accs.map((a) => `<div class="row"><div class="grow"><b>${esc(a.name)}</b><div class="muted small">${a.bal_date ? 'balance ' + a.bal_date : 'தேதி இல்லை'}${/^Bank \((INR|QAR)\)$/.test(a.name) ? ' • chat-ல போட்டது' : ''}</div></div><b class="${a.value < 0 ? 'neg' : ''}">${sym(a.value, a.currency)}</b><button class="x" ${act(() => setBalSheet(a))}>✏️</button>${del('assets', a.id)}</div>`).join('')}
+  const fr = St.S.data.meta.fresh;
+  return `<h2>🏦 Bank accounts</h2>${fr ? `<div class="muted small" style="margin:-4px 0 8px">🔄 ${fr.date} முதல் கணக்கு • <a href="#" ${act(async () => { if (!confirm('பழைய entries-ஐயும் மறுபடி கணக்குல சேர்க்கவா?')) return; await St.undoFresh(); toast('↩️ பழைய கணக்கு'); await refresh(); })}>↩️ undo</a></div>` : ''}<button class="sec" style="width:100%;margin-bottom:8px" ${act(freshSheet)}>🔄 இன்னைல இருந்து புதுசா ஆரம்பி</button><div class="card">${accs.map((a) => `<div class="row"><div class="grow"><b>${esc(a.name)}</b><div class="muted small">${a.bal_date ? 'balance ' + a.bal_date : 'தேதி இல்லை'}${/^Bank \((INR|QAR)\)$/.test(a.name) ? ' • chat-ல போட்டது' : ''}</div></div><b class="${a.value < 0 ? 'neg' : ''}">${sym(a.value, a.currency)}</b><button class="x" ${act(() => setBalSheet(a))}>✏️</button>${del('assets', a.id)}</div>`).join('')}
   <div class="row"><span class="grow"><b>India மொத்தம்</b></span><b class="${tot('INR') < 0 ? 'neg' : 'pos'}">${sym(tot('INR'), 'INR')}</b></div>${accs.some((a) => a.currency === 'QAR') ? `<div class="row"><span class="grow"><b>Qatar மொத்தம்</b></span><b>${sym(tot('QAR'), 'QAR')}</b></div>` : ''}</div>`;
 }
 
@@ -486,6 +490,13 @@ async function downloadBackup() {
 }
 
 // ---------- bottom sheet ----------
+function freshSheet() {
+  const accs = St.S.data.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind));
+  sheet('🔄 இன்னைல இருந்து புதுசா ஆரம்பி', `<p class="small">இதுவரைக்கும் உள்ள entries <b>அழியாது</b>, ஆனா செலவு / வரவு / summary கணக்குல சேராது. இன்னைல இருந்து வர்ற entries மட்டும் கணக்கு ஆகும். வேணும்னா ↩️ undo பண்ணலாம்.</p>
+  <p class="small"><b>ஒவ்வொரு account-லயும் bank app-ல இப்போ காட்டுற balance-ஐ போடுங்க</b> (minus-ன்னா -1951.54):</p>
+  ${accs.map((a) => `<label class="small">${esc(a.name)} (${a.currency === 'QAR' ? 'QAR' : '₹'})<input id="fsb${a.id}" type="number" inputmode="decimal" step="0.01" value="${a.value}"></label>`).join('')}
+  <button style="width:100%;margin-top:10px" ${act(async () => { const bal = accs.map((a) => ({ id: a.id, value: Number($('#fsb' + a.id).value) })); if (bal.some((b) => !Number.isFinite(b.value))) throw new Error('எல்லா balance-உம் போடுங்க'); await St.freshStart(bal); closeSheet(); TXOLD = false; toast('✅ இன்னைல இருந்து புது கணக்கு'); await refresh(); })}>✅ இன்னைல இருந்து ஆரம்பி</button>`);
+}
 function sheet(title, inner) {
   let ov = $('#sheet'); if (!ov) { ov = document.createElement('div'); ov.id = 'sheet'; document.body.appendChild(ov); }
   ov.innerHTML = `<div class="sheetin"><div class="row" style="border:0"><b class="grow">${title}</b><button class="sec" ${act(closeSheet)}>மூடு</button></div>${inner}</div>`;

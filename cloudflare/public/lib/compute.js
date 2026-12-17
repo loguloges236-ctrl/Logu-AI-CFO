@@ -4,9 +4,10 @@ import { parseChatEntry, chatIntent, parseDebtEntry } from './text.js';
 
 export function computeAll(d, t, tIndia = t) {
   const prefs = { ...C.DEFAULT_PREFS, ...(d.prefs || {}) };
+  const tx = C.liveTxns(d.txns, d.meta?.fresh);
   const fx = d.fxRows.length ? d.fxRows[0].qar_inr : prefs.fx_fallback;
   const capital = d.assets.filter((a) => a.kind === 'trading_capital').reduce((s, a) => s + C.toInr(a.value, a.currency, fx), 0);
-  const plan = C.cashPlan({ prefs, debts: d.debts, assets: d.assets, txns: d.txns, fx, today: t });
+  const plan = C.cashPlan({ prefs, debts: d.debts, assets: d.assets, txns: tx, fx, today: t });
   const stock = C.stockPlan(d.items, d.stock_moves, t, prefs);
   const trading = C.tradingStats(d.trades, tIndia, prefs, capital);
   const goals = C.goalsPlan(d.goals, t, prefs);
@@ -16,11 +17,11 @@ export function computeAll(d, t, tIndia = t) {
   const gross = C.netWorth({ assets: d.assets, debts: [], items: [], dues: [], fx }).total;
   const out = {
     today: t, fx, prefs,
-    month: C.monthSummary(d.txns, C.monthKey(t)),
+    month: C.monthSummary(tx, C.monthKey(t)),
     networth: C.netWorth({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, fx }),
     accounts: d.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind)).map((a) => ({ name: a.name, value: a.value, currency: a.currency, date: a.bal_date || '' })),
-    summary: C.dailySummary({ txns: d.txns, assets: d.assets, debts: d.debts, prefs, fx, today: t }),
-    split: C.currencySplit({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, txns: d.txns, fx }, t.slice(0, 7)),
+    summary: C.dailySummary({ txns: tx, assets: d.assets, debts: d.debts, prefs, fx, today: t }),
+    split: C.currencySplit({ assets: d.assets, debts: d.debts, items: d.items, dues: d.dues, txns: tx, fx }, t.slice(0, 7)),
     plan, debt: C.debtCompare(d.debts, prefs.extra_debt_payment, t), strategy: prefs.debt_strategy,
     stock, stock_value: C.stockValue(d.items),
     dues: { receivable: C.round(d.dues.filter((x) => !x.paid && x.kind === 'receivable').reduce((s, x) => s + x.amount, 0)), payable: C.round(d.dues.filter((x) => !x.paid && x.kind === 'payable').reduce((s, x) => s + x.amount, 0)) },

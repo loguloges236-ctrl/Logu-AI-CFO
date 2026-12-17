@@ -274,7 +274,11 @@ export async function processInbox() {
           if (acc && (s.balance === null || s.balance === undefined) && (!acc.bal_date || !v.date || v.date > acc.bal_date || (v.date === acc.bal_date && acc.bal_ts && at > acc.bal_ts))) { acc.value = Math.round((acc.value + (s.kind === 'in' ? s.amount : -s.amount)) * 100) / 100; balAdj = acc.id; dirty.push('assets'); }
           const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ...(balAdj ? { bal_adj: balAdj } : {}), ext: key, ext2: tkey, last4: s.last4 || '' } }); dirty.push(...r.dirty); n++;
           if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
-          if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) { acc.value = s.balance; acc.bal_date = v.date || acc.bal_date; acc.bal_ts = at; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
+          if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) {
+            // the bank sends no alert for small UPI payments (under ₹500): the gap between what we tracked and the bank's balance is those
+            if (acc.bal_ts) { const expect = acc.value + (s.kind === 'in' ? s.amount : -s.amount); const gap = Math.round((s.balance - expect) * 100) / 100;
+              if (Math.abs(gap) >= 1 && Math.abs(gap) <= 50000) { const g = await add('txns', { date: v.date || todayQ(), area: acc.area || 'personal', kind: gap < 0 ? 'out' : 'in', amount: Math.abs(gap), currency: acc.currency || s.currency, category: 'other', note: gap < 0 ? 'SMS வராத சின்ன செலவுகள் (₹500-க்கு கீழ)' : 'SMS வராத வரவு', account: acc.id }, { noSave: true, source: 'gap' }); dirty.push(...g.dirty); } }
+            acc.value = s.balance; acc.bal_date = v.date || acc.bal_date; acc.bal_ts = at; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
         } else {
           // never drop a message silently: keep it (encrypted) for the owner to review
           S.data.meta.review = [{ id: Date.now() + Math.random(), key, key2: tkey, date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
@@ -328,6 +332,9 @@ export async function importTxns(txns, { account = 0 } = {}) {
   const prev = {}; for (const t of S.data.txns) if (t.source === 'statement' && accOk(t)) { const k = `${t.date}|${cents(t.amount)}|${t.kind}`; prev[k] = (prev[k] || 0) + 1; }
   const alerts = S.data.txns.filter((t) => (t.source === 'mail' || t.source === 'sms') && accOk(t) && t.date >= addDays(from, -2) && t.date <= addDays(to, 2));
   const used = new Set();
+  // "SMS வராத" guesses in this period are replaced by the statement's real rows
+  const gaps = S.data.txns.filter((t) => t.source === 'gap' && accOk(t) && t.date >= from && t.date <= to);
+  if (gaps.length) { dirty.push(...gaps.map((g) => blobName('txns', g))); S.data.txns = S.data.txns.filter((t) => !gaps.includes(t)); rep.gaps = gaps.length; }
   for (const t of rows) {
     const k = `${t.date}|${cents(t.amount)}|${t.kind}`;
     if (prev[k] > 0) { prev[k]--; rep.dup++; continue; }
@@ -377,3 +384,12 @@ export async function restoreBackup(text) {
 }
 
 export async function dismissReview(id) { S.data.meta.review = (S.data.meta.review || []).filter((r) => r.id !== id); await save(['meta']); }
+
+// fresh start: totals count only entries from now; old entries stay (hidden), balances set to what the bank shows today
+export async function freshStart(balances) {
+  const maxId = S.data.txns.reduce((m, t) => Math.max(m, t.id), 0); const d = todayQ();
+  S.data.meta.fresh = { id: maxId, date: d, at: Date.now(), prev: S.data.meta.fresh || null };
+  for (const b of balances) { const a = S.data.assets.find((x) => x.id === b.id); if (a && Number.isFinite(b.value)) { a.value = b.value; a.bal_date = d; a.bal_ts = Date.now(); } }
+  await save(['meta', 'assets']);
+}
+export async function undoFresh() { S.data.meta.fresh = S.data.meta.fresh?.prev || null; await save(['meta']); }
