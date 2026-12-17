@@ -270,10 +270,11 @@ export async function processInbox() {
           const debt = s.kind === 'out' ? matchDebt(s, v.text) : null;
           // mail without "Avl Bal": move the account by the amount itself (only for mails newer than the last balance the bank gave)
           let balAdj = null;
-          if (acc && (s.balance === null || s.balance === undefined) && (!acc.bal_date || !v.date || v.date > acc.bal_date)) { acc.value = Math.round((acc.value + (s.kind === 'in' ? s.amount : -s.amount)) * 100) / 100; balAdj = acc.id; dirty.push('assets'); }
+          const at = Date.parse(it.ts || '') || Date.now(); // when this SMS / mail reached the server
+          if (acc && (s.balance === null || s.balance === undefined) && (!acc.bal_date || !v.date || v.date > acc.bal_date || (v.date === acc.bal_date && acc.bal_ts && at > acc.bal_ts))) { acc.value = Math.round((acc.value + (s.kind === 'in' ? s.amount : -s.amount)) * 100) / 100; balAdj = acc.id; dirty.push('assets'); }
           const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ...(balAdj ? { bal_adj: balAdj } : {}), ext: key, ext2: tkey, last4: s.last4 || '' } }); dirty.push(...r.dirty); n++;
           if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
-          if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) { acc.value = s.balance; acc.bal_date = v.date || acc.bal_date; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
+          if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) { acc.value = s.balance; acc.bal_date = v.date || acc.bal_date; acc.bal_ts = at; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
         } else {
           // never drop a message silently: keep it (encrypted) for the owner to review
           S.data.meta.review = [{ id: Date.now() + Math.random(), key, key2: tkey, date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
@@ -357,7 +358,7 @@ export async function ensureAccount(id, { name, last4, currency = 'INR', area = 
 export async function setAccountBalance(id, balance, date) {
   const a = S.data.assets.find((x) => x.id === id); if (!a) return;
   if (a.bal_date && date && date < a.bal_date) return;
-  a.value = balance; a.bal_date = date || a.bal_date; await save(['assets']);
+  a.value = balance; a.bal_date = date || a.bal_date; a.bal_ts = Date.now(); await save(['assets']);
 }
 
 // ---------- encrypted backup (file stays encrypted; only your Face ID / password can open it) ----------
