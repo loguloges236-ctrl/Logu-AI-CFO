@@ -38,7 +38,7 @@ export function upcomingNotes(d, o, t, days = 35) {
   for (let i = 0; i <= days; i++) {
     const day = C.addDays(t, i); const dn = +day.slice(8, 10);
     for (const x of d.debts) if (x.balance > 0 && x.emi > 0) {
-      if (dn === x.due_day) add(day, `இன்னைக்கு EMI: ${x.name} ₹${C.fmt(x.emi)}`);
+      if (dn === x.due_day) add(day, `இன்னைக்கு ${C.isInterestOnly(x) ? 'வட்டி' : 'EMI'}: ${x.name} ₹${C.fmt(x.emi)}`);
       if (C.addDays(day, o.prefs.alert_emi_days).slice(8, 10) === String(x.due_day).padStart(2, '0')) add(day, `${o.prefs.alert_emi_days} நாள்ல EMI: ${x.name} ₹${C.fmt(x.emi)}`);
     }
     if (dn === o.prefs.gst_due_day - 2) add(day, `GST filing 2 நாள்ல (${o.prefs.gst_due_day}ம் தேதி)`);

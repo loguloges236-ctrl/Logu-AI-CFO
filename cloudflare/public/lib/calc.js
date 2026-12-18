@@ -113,6 +113,16 @@ export function currencySplit({ assets, debts, items, dues, txns, fx }, month) {
 
 // ---------- Feature 2: debt planner ----------
 // Simulates month by month. Freed EMIs roll over into the target debt.
+// interest-only loan (private "vatti" loan): the monthly payment is just the interest, the principal never comes down
+export const monthlyInterest = (d) => (d.balance || 0) * (d.rate || 0) / 1200;
+export const isInterestOnly = (d) => d.type === 'interest_only' || (d.type !== 'emi' && d.balance > 0 && d.rate > 0 && d.emi > 0 && Math.abs(d.emi - monthlyInterest(d)) <= Math.max(1, monthlyInterest(d) * 0.02));
+export function interestOnlyInfo(d, extras = [2000, 5000, 10000, 20000]) {
+  const im = monthlyInterest(d);
+  const options = extras.map((x) => { let bal = d.balance; let m = 0; let paid = 0;
+    while (bal > 0.5 && m < 600) { m++; const i = bal * d.rate / 1200; paid += i; bal = bal + i - Math.min(bal + i, (d.emi || im) + x); }
+    return { extra: x, months: m < 600 ? m : null, interest: round(paid) }; });
+  return { id: d.id, name: d.name, principal: round(d.balance), monthly_rate: round(d.rate / 12 * 100) / 100, rate: d.rate, monthly_interest: round(im), yearly_interest: round(im * 12), payment: round(d.emi || im), options };
+}
 export function debtPlan(debts, extra = 0, strategy = 'avalanche', startDate = ymd(new Date())) {
   const ds = debts.filter((d) => d.balance > 0).map((d) => ({ id: d.id, name: d.name, bal: d.balance, rate: d.rate, emi: d.emi, paidOff: null, interest: 0 }));
   if (!ds.length) return { months: 0, debt_free_date: startDate, total_interest: 0, debts: [], ok: true };
@@ -131,7 +141,7 @@ export function debtPlan(debts, extra = 0, strategy = 'avalanche', startDate = y
   return {
     ok, months: m, debt_free_date: ok ? addMonths(startDate, m) : null, total_interest: round(totalInterest), monthly_budget: round(budget),
     debts: ds.map((d) => ({ id: d.id, name: d.name, months: d.paidOff, date: d.paidOff ? addMonths(startDate, d.paidOff) : null, interest: round(d.interest) })),
-    note: ok ? '' : 'EMI interest-ஐ கூட cover பண்ணல — EMI/extra கூட்டணும்',
+    note: ok ? '' : debts.some((d) => d.balance > 0 && isInterestOnly(d)) ? 'வட்டி மட்டும் கட்டுற கடன் இருக்கு — extra கட்டாம அசல் குறையாது' : 'EMI interest-ஐ கூட cover பண்ணல — EMI/extra கூட்டணும்',
   };
 }
 
@@ -139,7 +149,7 @@ export function debtCompare(debts, extra, startDate) {
   const base = debtPlan(debts, 0, 'avalanche', startDate);
   const aval = debtPlan(debts, extra, 'avalanche', startDate);
   const snow = debtPlan(debts, extra, 'snowball', startDate);
-  return { minimum_only: base, avalanche: aval, snowball: snow, months_saved: base.ok && aval.ok ? base.months - aval.months : null, interest_saved: base.ok && aval.ok ? round(base.total_interest - aval.total_interest) : null };
+  return { interest_only: debts.filter((d) => d.balance > 0 && isInterestOnly(d)).map((d) => interestOnlyInfo(d)), minimum_only: base, avalanche: aval, snowball: snow, months_saved: base.ok && aval.ok ? base.months - aval.months : null, interest_saved: base.ok && aval.ok ? round(base.total_interest - aval.total_interest) : null };
 }
 
 // ---------- Feature 2: monthly cash-flow waterfall + invest / withdraw timing ----------

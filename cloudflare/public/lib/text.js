@@ -98,7 +98,10 @@ export function parseDebtEntry(msg) {
   const area = BIZ_WORDS.test(msg) ? 'business' : 'personal';
   const name = s.replace(DEBT_WORDS, ' ').replace(/\b(kitta|kita|கிட்ட|kitte|from|to|ku|kku|irukku|iruku|இருக்கு|vanginen|vaanginen|வாங்கினேன்|vangunathu|kudukkanum|கொடுக்கணும்|kodukanum|tharanum|தரணும்|rs\.?|inr|qar|qr|₹|baaki|பாக்கி|meethi|மீதி|naan|நான்|en|my|i|have|has|took|owe|bank|business|personal|rupees?|ரூபாய்)\b/gi, ' ')
     .replace(/[^A-Za-z஀-௿ .&]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
-  return { name: name || 'கடன்', balance: am.a, currency, rate: Math.round(rate * 100) / 100, emi, due_day: dd ? Math.min(31, +dd[1]) : 5, area, last4: l4 ? l4[1] : '' };
+  const io = /(vatti|vaddi|வட்டி|interest)\s*(mattum|mattume|மட்டும்|only)|asal\s*(adaiyathu|adaiyaadhu|kuraiyathu)|அசல்\s*(அடையாது|குறையாது)/i.test(msg);
+  const emi2 = emi || (io ? Math.round(am.a * rate / 1200) : 0);
+  const nm = name.replace(/\b(mattum|mattume|only|asal|adaiyathu|adaiyaadhu|kuraiyathu|maasam|matham)\b|மட்டும்|அசல்|அடையாது|குறையாது/gi, ' ').replace(/\s+/g, ' ').trim();
+  return { name: nm || 'கடன்', balance: am.a, currency, rate: Math.round(rate * 100) / 100, emi: emi2, type: io ? 'interest_only' : 'emi', due_day: dd ? Math.min(31, +dd[1]) : 5, area, last4: l4 ? l4[1] : '' };
 }
 
 // Returns {intent, ...}

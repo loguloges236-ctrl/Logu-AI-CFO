@@ -274,3 +274,14 @@ test('own-account transfers and entries before a fresh start do not count', asyn
   assert.deepEqual(C.liveTxns(tx).map((t) => t.id), [1, 4, 5]);
   assert.deepEqual(C.liveTxns(tx, { id: 4, date: '2026-12-17' }).map((t) => t.id), [5]);
 });
+
+test('interest-only loan: principal stays, plan shows what extra closes it', async () => {
+  const C = await import('../public/lib/calc.js'); const T = await import('../public/lib/text.js');
+  const d = T.parseDebtEntry('Ravi kitta 80000 kadan 5 rupees vatti mattum');
+  assert.deepEqual([d.balance, d.rate, d.emi, d.type], [80000, 60, 4000, 'interest_only']);
+  assert.equal(C.isInterestOnly({ balance: 80000, rate: 60, emi: 4000 }), true);
+  assert.equal(C.isInterestOnly({ balance: 200000, rate: 12, emi: 6000 }), false);
+  const i = C.interestOnlyInfo({ name: 'Ravi', balance: 80000, rate: 60, emi: 4000 });
+  assert.deepEqual([i.monthly_interest, i.yearly_interest, i.monthly_rate], [4000, 48000, 5]);
+  assert.equal(i.options.find((o) => o.extra === 10000).months, 7);
+});
