@@ -6,7 +6,7 @@ import { parseBankSms } from './text.js';
 export const TABLES = {
   txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text', account: 'int' } },
   assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', note: 'text' } },
-  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', type: ['emi', 'interest_only'], due_day: 'int', area: ['personal', 'business', 'trading'], last4: 'text', payee: 'text', note: 'text' } },
+  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', type: ['emi', 'interest_only'], repay: ['lump', 'part'], due_day: 'int', area: ['personal', 'business', 'trading'], last4: 'text', payee: 'text', note: 'text' } },
   goals: { fields: { name: 'text!', target: 'num', target_date: 'date', saved: 'num', priority: 'int', inflation: 'num' } },
   items: { fields: { name: 'text!', unit: 'text', qty: 'num', cost: 'num', price: 'num', reorder_level: 'num', gst_rate: 'num' } },
   stock_moves: { chunk: true, fields: { item_id: 'int', date: 'date', kind: ['sell', 'buy', 'adjust'], qty: 'num', rate: 'num', party: 'text', note: 'text' } },

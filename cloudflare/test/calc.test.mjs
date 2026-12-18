@@ -283,5 +283,8 @@ test('interest-only loan: principal stays, plan shows what extra closes it', asy
   assert.equal(C.isInterestOnly({ balance: 200000, rate: 12, emi: 6000 }), false);
   const i = C.interestOnlyInfo({ name: 'Ravi', balance: 80000, rate: 60, emi: 4000 });
   assert.deepEqual([i.monthly_interest, i.yearly_interest, i.monthly_rate], [4000, 48000, 5]);
-  assert.equal(i.options.find((o) => o.extra === 10000).months, 7);
+  assert.deepEqual([i.lump, i.options.find((o) => o.save === 10000).months, i.options.find((o) => o.save === 10000).interest], [true, 8, 32000]);
+  assert.equal(C.interestOnlyInfo({ balance: 80000, rate: 60, emi: 4000, repay: 'part' }, [10000]).options[0].months, 7);
+  const p = C.debtPlan([{ id: 1, name: 'Ravi', balance: 80000, rate: 60, emi: 4000 }], 10000, 'avalanche', '2026-12-18');
+  assert.deepEqual([p.ok, p.months, p.total_interest], [true, 8, 32000]);
 });

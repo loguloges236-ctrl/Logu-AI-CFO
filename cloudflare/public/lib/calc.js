@@ -116,15 +116,20 @@ export function currencySplit({ assets, debts, items, dues, txns, fx }, month) {
 // interest-only loan (private "vatti" loan): the monthly payment is just the interest, the principal never comes down
 export const monthlyInterest = (d) => (d.balance || 0) * (d.rate || 0) / 1200;
 export const isInterestOnly = (d) => d.type === 'interest_only' || (d.type !== 'emi' && d.balance > 0 && d.rate > 0 && d.emi > 0 && Math.abs(d.emi - monthlyInterest(d)) <= Math.max(1, monthlyInterest(d) * 0.02));
-export function interestOnlyInfo(d, extras = [2000, 5000, 10000, 20000]) {
+// lump: the lender takes the principal back only in one go — save every month, close it when the savings reach the principal
+export function interestOnlyInfo(d, extras = [5000, 10000, 15000, 20000]) {
   const im = monthlyInterest(d);
+  if (d.repay !== 'part') {
+    const options = extras.map((x) => { const months = Math.ceil(d.balance / x); return { save: x, months, interest: round(months * im) }; });
+    return { id: d.id, name: d.name, lump: true, principal: round(d.balance), monthly_rate: round(d.rate / 12 * 100) / 100, rate: d.rate, monthly_interest: round(im), yearly_interest: round(im * 12), payment: round(d.emi || im), options };
+  }
   const options = extras.map((x) => { let bal = d.balance; let m = 0; let paid = 0;
     while (bal > 0.5 && m < 600) { m++; const i = bal * d.rate / 1200; paid += i; bal = bal + i - Math.min(bal + i, (d.emi || im) + x); }
     return { extra: x, months: m < 600 ? m : null, interest: round(paid) }; });
   return { id: d.id, name: d.name, principal: round(d.balance), monthly_rate: round(d.rate / 12 * 100) / 100, rate: d.rate, monthly_interest: round(im), yearly_interest: round(im * 12), payment: round(d.emi || im), options };
 }
 export function debtPlan(debts, extra = 0, strategy = 'avalanche', startDate = ymd(new Date())) {
-  const ds = debts.filter((d) => d.balance > 0).map((d) => ({ id: d.id, name: d.name, bal: d.balance, rate: d.rate, emi: d.emi, paidOff: null, interest: 0 }));
+  const ds = debts.filter((d) => d.balance > 0).map((d) => ({ id: d.id, name: d.name, bal: d.balance, rate: d.rate, emi: d.emi, paidOff: null, interest: 0, lump: isInterestOnly(d) && d.repay !== 'part', fund: 0 }));
   if (!ds.length) return { months: 0, debt_free_date: startDate, total_interest: 0, debts: [], ok: true };
   const order = () => ds.filter((d) => d.bal > 0.5).sort((a, b) => strategy === 'snowball' ? a.bal - b.bal : b.rate - a.rate || a.bal - b.bal);
   const budget = ds.reduce((s, d) => s + d.emi, 0) + extra;
@@ -134,7 +139,9 @@ export function debtPlan(debts, extra = 0, strategy = 'avalanche', startDate = y
     for (const d of ds) if (d.bal > 0.5) { const i = d.bal * d.rate / 1200; d.bal += i; d.interest += i; totalInterest += i; }
     let left = budget;
     for (const d of ds) if (d.bal > 0.5) { const p = Math.min(d.emi, d.bal, left); d.bal -= p; left -= p; }
-    for (const d of order()) { if (left <= 0) break; const p = Math.min(d.bal, left); d.bal -= p; left -= p; }
+    for (const d of order()) { if (left <= 0) break;
+      if (d.lump) { const p = Math.min(Math.max(0, d.bal - d.fund), left); d.fund += p; left -= p; if (d.fund >= d.bal - 0.5) { d.bal = 0; d.fund = 0; } continue; }
+      const p = Math.min(d.bal, left); d.bal -= p; left -= p; }
     for (const d of ds) if (d.bal <= 0.5 && !d.paidOff) d.paidOff = m;
   }
   const ok = m < 600;
