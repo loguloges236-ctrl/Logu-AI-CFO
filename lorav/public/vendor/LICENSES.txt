@@ -2,3 +2,5 @@ Third-party libraries:
 - SheetJS Community Edition 0.18.5 — xlsx.full.min.js (Apache-2.0)
 - qrcode-generator 2.0.4 by Kazuhiko Arase — qrcode.mjs (MIT)
 - pdf.js (Mozilla) — pdf.min.mjs, pdf.worker.min.mjs (Apache-2.0)
+- Tesseract.js 7.0.0 + tesseract.js-core 7.0.0 — ocr/tesseract.min.js, ocr/worker.min.js, ocr/tesseract-core-*.wasm.js (Apache-2.0)
+- Tesseract English model (tessdata_best int, Apache-2.0) — ocr/eng.traineddata.gz

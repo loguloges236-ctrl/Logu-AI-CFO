@@ -47,13 +47,13 @@ export function parseInvoice(lines, { own_gstin = '' } = {}) {
   const bn = /(?:invoice|inv|bill)\.?\s*(?:no|number|#)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9\/\-]{0,24})/i.exec(all);
   let date = null; const dm = /(?:invoice\s*|bill\s*)?date[d]?\s*[:\-]?\s*([0-9]{1,4}[\/\-. ][0-9A-Za-z]{1,9}[\/\-. ,]+[0-9]{2,4})/i.exec(all);
   if (dm) date = parseDate(dm[1]); if (!date) for (const t of text) { for (const w of t.split(/\s{2,}|\s(?=\d)/)) { date = parseDate(w.trim()); if (date) break; } if (date) break; }
-  let total = null; for (const t of text) if (/grand\s*total|invoice\s*total|net\s*amount|total\s*amount|amount\s*payable|^total\b/i.test(t)) { const n = (t.match(/[\d,]+\.\d{1,2}|\d[\d,]*/g) || []).map(num).filter((x) => x > 0); if (n.length) total = n[n.length - 1]; }
+  let total = null; for (const t of text) if (/grand\s*total|invoice\s*total|net\s*amount|total\s*amount|amount\s*payable|^total\b/i.test(t) && !/due|balance|received|paid|words|qty|quantity/i.test(t)) { const n = (t.match(/[\d,]+\.\d{1,2}|\d[\d,]*/g) || []).map(num).filter((x) => x > 0); if (n.length) total = n[n.length - 1]; }
   // party name: the first meaningful line that is not a heading, near the party GSTIN when the bill shows two GSTINs
   const skip = /tax invoice|invoice|original|duplicate|triplicate|copy|gstin|phone|mobile|email|state|page|^\W*$/i;
   let party = ''; const gi = party_gstin ? text.findIndex((t) => t.toUpperCase().includes(party_gstin)) : -1;
   if (gi > 0) { const blk = /buyer|bill\s*to|billed\s*to|consignee|ship\s*to|customer|m\/s/i; for (let i = gi - 1; i >= Math.max(0, gi - 6); i--) { const t = text[i].replace(/^(buyer|bill(ed)?\s*to|consignee|customer|m\/s\.?)\s*[:\-]?\s*/i, '').split(/\s{2,}/)[0].trim(); if (t && !skip.test(t) && !/\d{6}/.test(t) && !blk.test(t) && /[A-Za-z]{3}/.test(t)) { party = t; if (/^(m\/s|buyer|bill)/i.test(text[i]) || i < gi - 1) break; } } }
   if (!party) party = (text.find((t) => !skip.test(t) && /[A-Za-z]{3}/.test(t)) || '').split(/\s{2,}/)[0].trim();
-  const out = { gstins, party_gstin, bill_no: bn ? bn[1] : '', date, party: party.slice(0, 80), total, lines: [] };
+  const out = { gstins, party_gstin, bill_no: bn ? bn[1] : '', date, party: party.slice(0, 80), total, lines: [], charges: [] };
   const rows = pdfTable(lines, HEAD); if (!rows.length) return out;
   const h = rows[0]; const used = new Set();
   const pick = (re, not = []) => { const j = h.findIndex((c, i) => !used.has(i) && re.test(c) && !not.some((n) => n.test(c))); if (j >= 0) used.add(j); return j; };
@@ -63,20 +63,49 @@ export function parseInvoice(lines, { own_gstin = '' } = {}) {
     if (STOP.test(name || lineAll)) { if (out.lines.length) break; continue; }
     let qtyS = c.qty >= 0 ? r[c.qty] : ''; const qm = /([\d.,]+)\s*([A-Za-z]{1,5})?/.exec(qtyS); const qty = qm ? num(qm[1]) : null;
     if (!(qty > 0)) { if (name && out.lines.length && !/\d{3,}/.test(lineAll.replace(name, ''))) out.lines[out.lines.length - 1].name += ' ' + name; continue; }
-    let rate = c.rate >= 0 ? num(r[c.rate]) : null; const amount = c.amt >= 0 ? num(r[c.amt]) : null;
+    let rate = c.rate >= 0 ? num(r[c.rate]) : null; let amount = c.amt >= 0 ? num(r[c.amt]) : null;
     const disc = c.disc >= 0 ? num(r[c.disc]) || 0 : 0; let gst = c.gst >= 0 ? num(r[c.gst]) : null;
-    if (!(rate > 0) && amount > 0) rate = Math.round((amount / qty) * 100) / 100;
+    const rateRead = rate > 0; if (!(rate > 0) && amount > 0) rate = Math.round((amount / qty) * 100) / 100;
     const unit = (c.unit >= 0 ? r[c.unit] : qm?.[2] || '').trim().toLowerCase();
     const nm = name.replace(/^\d{1,3}[.)]?\s+/, '').trim();
     if (!nm || !(rate > 0)) continue;
-    out.lines.push({ name: nm, hsn: c.hsn >= 0 ? r[c.hsn].replace(/\D/g, '') : '', qty, unit: unit || 'pcs', rate, gst, disc: disc <= 100 ? disc : 0, amount });
+    // photo bills: the ₹ sign is often read as a leading 2 or 7 ("₹8,000" → "28,000"): keep every reading that still adds up; the bill total picks one below
+    let opts = [[rate, amount]]; if (amount > 0) { const ok = (r2, a2) => Math.abs(qty * r2 * (1 - disc / 100) - a2) <= Math.max(1, a2 * 0.02) || Math.abs(qty * r2 * (1 - disc / 100) * (1 + (gst || 0) / 100) - a2) <= Math.max(1, a2 * 0.02);
+      const as = [amount, ...dropSign(r[c.amt])]; const rs = rateRead ? [rate, ...dropSign(r[c.rate])] : null; const all = [];
+      for (const a2 of as) { if (rs) { for (const r2 of rs) if (ok(r2, a2)) all.push([r2, a2]); } else all.push([Math.round((a2 / qty) * 100) / 100, a2]); }
+      if (all.length) opts = all; [rate, amount] = opts[0]; if (all.length && all.every((o) => o[1] !== as[0])) out.slip = true; }
+    else if (rateRead) opts = [rate, ...dropSign(r[c.rate])].map((r2) => [r2, null]); // only a price was read: it may carry the slip too
+    if (CHG.test(nm)) { out.charges.push({ name: nm, amt: amount > 0 ? amount : Math.round(qty * rate * 100) / 100, _o: opts.map((o) => ({ amt: o[1] > 0 ? o[1] : Math.round(qty * o[0] * 100) / 100 })) }); continue; }
+    out.lines.push({ name: nm, hsn: c.hsn >= 0 ? r[c.hsn].replace(/\D/g, '') : '', qty, unit: unit || 'pcs', rate, gst, disc: disc <= 100 ? disc : 0, amount, _o: opts.map((o) => ({ rate: o[0], amount: o[1] })) });
   }
+  // ₹ read as a digit: pick the readings where the lines add up to a total printed on the bill (Sub Total / Total)
+  const tots = []; for (const t of text) if (/total|amount\s*payable|net\s*amount/i.test(t) && !/due|balance|received|paid|words|qty|quantity/i.test(t)) for (const m of t.match(/[\d,]+\.\d{1,2}|\d[\d,]{2,}/g) || []) { const v = num(m); if (v > 0) tots.push({ v, alt: false }); for (const a of dropSign(m)) tots.push({ v: a, alt: true }); }
+  const items = [...out.lines, ...out.charges]; const amb = items.filter((x) => x._o.length > 1).slice(0, 12); const val = (x, o) => (o.amount ?? o.amt) || (x.qty || 1) * (o.rate || 0);
+  const pickO = (x, mask) => { const k = amb.indexOf(x); return k < 0 ? x._o[0] : x._o[(mask >> k) & 1] || x._o[0]; }; let best = null;
+  if (tots.length && amb.length) for (let mask = 0; mask < 1 << amb.length; mask++) {
+    let sum = 0; let tax = 0; for (const x of items) { const v = val(x, pickO(x, mask)); sum += v; tax += v * ((x.gst || 0) / 100); }
+    const hit = tots.find((t) => Math.abs(t.v - sum) <= Math.max(1, sum * 0.002)) || tots.find((t) => Math.abs(t.v - sum - tax) <= Math.max(2, sum * 0.005));
+    // fewest changes wins — unless this bill already showed the ₹ slip on a line that could be checked, then the slip is everywhere
+    const bits = mask.toString(2).replace(/0/g, '').length * (out.slip ? -1 : 1); if (hit && (!best || bits < best.bits)) best = { mask, bits, sum, hit };
+  }
+  if (best) { for (const x of amb) { const o = pickO(x, best.mask); if ('amt' in o) x.amt = o.amt; else { x.rate = o.rate; x.amount = o.amount; } } }
+  { const sum = items.reduce((a, x) => a + ((x.amount ?? x.amt) || (x.qty || 1) * (x.rate || 0)), 0); // a printed total that is far off is probably the ₹ slip too
+    if (out.total > 0 && sum > 0 && !(out.total >= sum - 1 && out.total <= sum * 1.3)) { const ok = tots.map((t) => t.v).filter((v) => v >= sum - 1 && v <= sum * 1.3); if (ok.length) out.total = Math.max(...ok); } }
+  for (const x of items) delete x._o; delete out.slip;
   // GST % for lines that did not show one: from "CGST 9%" / "IGST 18%" on the bill, else 18
   const cg = /cgst\D{0,10}?(\d{1,2}(?:\.\d+)?)\s*%/i.exec(all); const ig = /igst\D{0,10}?(\d{1,2}(?:\.\d+)?)\s*%/i.exec(all);
   const dflt = ig ? +ig[1] : cg ? +cg[1] * 2 : 18;
-  for (const l of out.lines) if (!(l.gst >= 0 && l.gst <= 28 && [0, 0.25, 3, 5, 12, 18, 28].includes(l.gst))) l.gst = dflt;
+  // a bill with no tax at all (Sub Total = Total, no CGST / IGST anywhere) → GST 0
+  const lsum = out.lines.reduce((a, l) => a + (l.amount || l.qty * l.rate), 0) + out.charges.reduce((a, x) => a + x.amt, 0);
+  const noTax = !cg && !ig && !/sgst|cgst|igst|tax\s*amount|gst\s*@|gst\s*\d{1,2}\s*%/i.test(all) && out.total > 0 && Math.abs(out.total - lsum) <= Math.max(2, lsum * 0.005);
+  for (const l of out.lines) if (noTax && !(l.gst > 0)) l.gst = 0; else if (!(l.gst >= 0 && l.gst <= 28 && [0, 0.25, 3, 5, 12, 18, 28].includes(l.gst))) l.gst = dflt;
+  out.no_tax = noTax;
+  if (out.bill_no && !/\d/.test(out.bill_no)) out.bill_no = '';
   return out;
 }
+// transport, packing, printing… on a supplier bill are landed-cost charges, not stock items
+export const CHG = /courier|transport|freight|cartage|lorry|parcel|delivery\s*charge|packing|packaging|printing|loading|unloading|handling|shipping/i;
+function dropSign(raw) { const s = String(raw || '').trim().replace(/^\D+/, ''); if (!/^[27][\d,]*\d(\.\d+)?$/.test(s) || s.replace(/\D/g, '').length < 3) return []; const v = num(s.slice(1).replace(/^,/, '')); return v > 0 ? [v] : []; }
 
 // best existing item for a name from a bill (token overlap), or null
 const toks = (s) => String(s || '').toLowerCase().replace(/(\d+)\s*(w|watt|mm|sqmm|a|amp|m|mtr)\b/g, '$1$2').split(/[^a-z0-9]+/).filter((t) => t.length > 1 || /\d/.test(t));

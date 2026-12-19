@@ -87,3 +87,34 @@ test('supplier names: remember once, match next time', () => {
   assert.equal(addAlias(items[0], '9 watt gamma', 'sri murugan'), null);
   assert.equal(findItem('Ceiling Fan 48', items).item, null);
 });
+
+// photo bill read by OCR: ₹ came out as a leading "2", one rate missing, charges mixed with items
+test('photo bill: ₹ read as 2 is undone by the printed total, charges split out', async () => {
+  const { parseInvoice } = await import('../public/lib/pdfin.js');
+  const X = [10, 30, 300, 380, 470]; const row = (...cs) => cs.map((s, i) => (s ? { x: X[i], w: String(s).length * 4, s: String(s) } : null)).filter(Boolean);
+  const lines = [[{ x: 10, w: 90, s: 'Calyx Electricals' }], [{ x: 300, w: 60, s: 'INVOICE NO.' }, { x: 500, w: 10, s: '91' }], [{ x: 300, w: 20, s: 'DATE' }, { x: 450, w: 80, s: '12-12-2026, 12:11 PM' }],
+    row('#', 'ITEM NAME', 'QUANTITY', 'PRICE/UNIT', 'AMOUNT'), row('1', '20W TUBELIGHT READY WITH BOX', '100 pc', '80.00', '28,000.00'), row('2', 'LAZER PRINTING', '100 pc', '1.00', '2100.00'),
+    row('3', 'PACKING CHARGE', '1 box', '', '2100.00'), row('4', 'COURIER CHARGE', '1pc', '1,300.00', '21,300.00'), row('', 'Total (4 items)', '202', '', '29,500.00'),
+    [{ x: 300, w: 40, s: 'Sub Total' }, { x: 470, w: 40, s: '9,500.00' }], [{ x: 300, w: 40, s: 'Total due' }, { x: 470, w: 40, s: '26,530.00' }]];
+  const r = parseInvoice(lines, {});
+  assert.equal(r.lines.length, 1); assert.equal(r.lines[0].rate, 80); assert.equal(r.lines[0].amount, 8000); assert.equal(r.lines[0].gst, 0);
+  assert.deepEqual(r.charges.map((x) => x.amt), [100, 100, 1300]); assert.equal(r.total, 9500); assert.equal(r.bill_no, '91');
+});
+
+test('photo bill: once one line shows the ₹ slip, an unchecked amount is read the same way', async () => {
+  const { parseInvoice } = await import('../public/lib/pdfin.js');
+  const X = [10, 30, 300, 380, 470]; const row = (...cs) => cs.map((s, i) => (s ? { x: X[i], w: String(s).length * 4, s: String(s) } : null)).filter(Boolean);
+  const lines = [[{ x: 10, w: 90, s: 'Calyx Electricals' }], row('#', 'ITEM NAME', 'QUANTITY', 'PRICE/UNIT', 'AMOUNT'), row('1', '20W TUBELIGHT', '100 pc', '80.00', '28,000.00'),
+    row('2', 'COURIER CHARGE', '1 pc', '', '21,300.00'), row('', 'Total (2 items)', '101', '', '29,300.00'), [{ x: 300, w: 40, s: 'Total' }, { x: 470, w: 40, s: '29,300.00' }]];
+  const r = parseInvoice(lines, {});
+  assert.equal(r.lines[0].amount, 8000); assert.deepEqual(r.charges.map((x) => x.amt), [1300]); assert.equal(r.total, 9300);
+});
+
+test('photo bill: an amount that landed under the price column still gets the ₹ fix', async () => {
+  const { parseInvoice } = await import('../public/lib/pdfin.js');
+  const X = [10, 30, 300, 380, 470]; const row = (...cs) => cs.map((s, i) => (s ? { x: X[i], w: String(s).length * 4, s: String(s) } : null)).filter(Boolean);
+  const lines = [row('#', 'ITEM NAME', 'QUANTITY', 'PRICE/UNIT', 'AMOUNT'), row('1', '20W TUBELIGHT', '100 pc', '80.00', '28,000.00'),
+    row('2', 'COURIER CHARGE', '1pc', '21,300.00', ''), [{ x: 300, w: 40, s: 'Sub Total' }, { x: 470, w: 40, s: '9,300.00' }], [{ x: 300, w: 40, s: 'Total' }, { x: 470, w: 40, s: '29,300.00' }]];
+  const r = parseInvoice(lines, {});
+  assert.deepEqual(r.charges.map((x) => x.amt), [1300]); assert.equal(r.total, 9300);
+});
