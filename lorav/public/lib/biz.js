@@ -65,14 +65,14 @@ export function lineMarkup(l, cost, inclusive = false) {
 export const avgCost = (oldQty, oldCost, inQty, inCost) => { const q = Math.max(0, oldQty) + inQty; return q > 0 ? r2((Math.max(0, oldQty) * (oldCost || inCost) + inQty * inCost) / q) : inCost; };
 export const profitPct = (profit, sale, cost, mode = 'margin') => (mode === 'markup' ? (cost > 0 ? r2(profit / cost * 100) : 0) : sale > 0 ? r2(profit / sale * 100) : 0);
 export function billProfit(bill, costs, mode = 'margin') {
-  const inter = !!bill.inter; let sale = 0; let cost = 0; let missing = 0;
+  // a line whose item has no landed cost yet is left out (counting it would show its whole price as profit)
+  const inter = !!bill.inter; let sale = 0; let cost = 0; let missing = 0; let nocost = 0;
   for (const l of bill.lines || []) {
-    const c = lineCalc(bill.gst_bill === false ? { ...l, gst: 0 } : l, inter, !!bill.inclusive);
-    sale += c.taxable; const lc = costs[l.item];
-    if (lc > 0) cost += lc * (Number(l.qty) || 0); else missing++;
+    const c = lineCalc(bill.gst_bill === false ? { ...l, gst: 0 } : l, inter, !!bill.inclusive); const lc = costs[l.item];
+    if (lc > 0) { sale += c.taxable; cost += lc * (Number(l.qty) || 0); } else { missing++; nocost += c.taxable; }
   }
   const sign = bill.type === 'return' ? -1 : 1; const profit = r2(sign * (sale - cost));
-  return { sale: r2(sign * sale), cost: r2(sign * cost), profit, pct: profitPct(sale - cost, sale, cost, mode), missing };
+  return { sale: r2(sign * sale), cost: r2(sign * cost), profit, pct: profitPct(sale - cost, sale, cost, mode), missing, nocost: r2(sign * nocost) };
 }
 
 // ---------- ledgers ----------
@@ -156,9 +156,9 @@ export function dashboard(db, costs, { t = today(), fin = false, mode = 'margin'
     top_due: db.customer.map((c) => ({ c, due: bal[c.id] || 0 })).filter((x) => x.due > 0).sort((a, b) => b.due - a.due).slice(0, 5),
   };
   if (fin) {
-    const p = (bs) => bs.reduce((a, b) => { const x = billProfit(b, costs, mode); return { sale: a.sale + x.sale, profit: a.profit + x.profit }; }, { sale: 0, profit: 0 });
+    const p = (bs) => bs.reduce((a, b) => { const x = billProfit(b, costs, mode); return { sale: a.sale + x.sale, profit: a.profit + x.profit, cost: a.cost + x.cost, nocost: a.nocost + x.nocost }; }, { sale: 0, profit: 0, cost: 0, nocost: 0 });
     const pt = p(todays); const pm = p(month.concat(db.bill.filter((b) => b.type === 'return' && b.date.slice(0, 7) === t.slice(0, 7))));
-    d.today_profit = r2(pt.profit); d.month_profit = r2(pm.profit); d.month_pct = pm.sale ? r2(pm.profit / pm.sale * 100) : 0;
+    d.today_profit = r2(pt.profit); d.month_profit = r2(pm.profit); d.month_pct = pm.sale ? profitPct(pm.profit, pm.sale, pm.cost, mode) : 0; d.month_nocost = r2(pm.nocost);
     d.stock_value = r2(db.item.reduce((s, i) => s + Math.max(0, stock[i.id] || 0) * (costs[i.id] || 0), 0));
   }
   return d;
