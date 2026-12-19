@@ -1,5 +1,5 @@
 // Lorav service worker: offline app shell + push notifications (business data is never cached here)
-const CACHE = 'lorav-v17';
+const CACHE = 'lorav-v18';
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest', '/lorav-icon-192.png', '/lorav-icon-180.png', '/logo.png', '/favicon.png', '/lib/zk.js', '/lib/store.js', '/lib/biz.js', '/lib/roles.js', '/lib/chat.js', '/lib/pdfin.js', '/lib/statement.js', '/vendor/qrcode.mjs'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

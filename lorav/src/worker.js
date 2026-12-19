@@ -232,29 +232,33 @@ async function api(req, env, url) {
     return json(rows.filter((r) => canRead(myRoles, r.cls)).map((r) => (r.del ? { ...r, blob: null } : r)));
   }
   if (p === '/recs' && m === 'POST') {
-    const list = Array.isArray(body.recs) ? body.recs.slice(0, 200) : []; const out = [];
+    // Free plan allows 50 D1 queries per request: read all current versions in one query, write everything in one batch
+    const list = Array.isArray(body.recs) ? body.recs.slice(0, 200) : []; const out = []; const writes = []; let asked = 0;
+    const ids = [...new Set(list.map((r) => String(r.id || '')).filter((id) => /^[A-Za-z0-9_-]{3,48}$/.test(id)))]; const curOf = new Map();
+    for (let i = 0; i < ids.length; i += 90) { const part = ids.slice(i, i + 90); const rs = await env.DB.prepare(`SELECT id, ver, kind FROM recs WHERE id IN (${part.map(() => '?').join(',')})`).bind(...part).all(); for (const r of rs.results || []) curOf.set(r.id, r); }
+    const ts = nowIso(); const ua = device(req.headers.get('User-Agent') || ''); const upd = Date.now();
     for (const r of list) {
       const id = String(r.id || ''); if (!/^[A-Za-z0-9_-]{3,48}$/.test(id) || !KINDS[r.kind]) { out.push({ id, error: 'bad' }); continue; }
       const cls = KINDS[r.kind].cls; const blob = r.del ? null : String(r.blob || '');
       if (!r.del && (!blob.startsWith('v1.') || blob.length > MAX_BLOB)) { out.push({ id, error: 'blob' }); continue; }
       if (!canWrite(myRoles, r.kind)) { out.push({ id, error: 'இந்த entry போட உங்களுக்கு access இல்லை' }); continue; }
-      const cur = await env.DB.prepare('SELECT ver, by, kind FROM recs WHERE id=?').bind(id).first();
+      const cur = curOf.get(id);
       if (cur && cur.kind !== r.kind) { out.push({ id, error: 'kind' }); continue; }
       const curVer = cur ? cur.ver : 0;
       if (Number(r.ver || 0) !== curVer) { out.push({ id, error: 'conflict', ver: curVer }); continue; }
       // staff edits / deletes of saved bills, payments etc. go to the admin for approval
       if (cur && needsApproval(myRoles, r.kind, r.del ? 'delete' : 'edit')) {
-        await env.DB.prepare('INSERT INTO approvals(ts,user_id,action,rec_id,kind,cls,blob,status) VALUES(?,?,?,?,?,?,?,?)').bind(nowIso(), me.id, r.del ? 'delete' : 'edit', id, r.kind, cls, blob, 'pending').run();
-        await audit(env, req, me.id, r.del ? 'delete-request' : 'edit-request', r.kind, id);
-        try { await pushAdmins(env, { title: '✋ Lorav — approval வேணும்', body: `${me.name}: ${KINDS[r.kind].label} ${r.del ? 'delete' : 'மாற்றம்'} கேக்குறாங்க`, url: '/#approvals' }); } catch { /* best effort */ }
-        out.push({ id, approval: true }); continue;
+        writes.push(env.DB.prepare('INSERT INTO approvals(ts,user_id,action,rec_id,kind,cls,blob,status) VALUES(?,?,?,?,?,?,?,?)').bind(ts, me.id, r.del ? 'delete' : 'edit', id, r.kind, cls, blob, 'pending'));
+        writes.push(env.DB.prepare('INSERT INTO audit(ts,user_id,action,kind,ref,ua) VALUES(?,?,?,?,?,?)').bind(ts, me.id, r.del ? 'delete-request' : 'edit-request', r.kind, id, ua));
+        asked++; out.push({ id, approval: true }); continue;
       }
-      const upd = Date.now();
-      await env.DB.prepare('INSERT INTO recs(id,kind,cls,ver,upd,by,blob,del) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ver=excluded.ver, upd=excluded.upd, by=excluded.by, blob=excluded.blob, del=excluded.del')
-        .bind(id, r.kind, cls, curVer + 1, upd, me.id, blob, r.del ? 1 : 0).run();
-      await audit(env, req, me.id, r.del ? 'delete' : cur ? 'edit' : 'add', r.kind, id);
-      out.push({ id, ver: curVer + 1, upd });
+      writes.push(env.DB.prepare('INSERT INTO recs(id,kind,cls,ver,upd,by,blob,del) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET ver=excluded.ver, upd=excluded.upd, by=excluded.by, blob=excluded.blob, del=excluded.del')
+        .bind(id, r.kind, cls, curVer + 1, upd, me.id, blob, r.del ? 1 : 0));
+      writes.push(env.DB.prepare('INSERT INTO audit(ts,user_id,action,kind,ref,ua) VALUES(?,?,?,?,?,?)').bind(ts, me.id, r.del ? 'delete' : cur ? 'edit' : 'add', r.kind, id, ua));
+      curOf.set(id, { id, kind: r.kind, ver: curVer + 1 }); out.push({ id, ver: curVer + 1, upd });
     }
+    for (let i = 0; i < writes.length; i += 400) await env.DB.batch(writes.slice(i, i + 400));
+    if (asked) { try { await pushAdmins(env, { title: '✋ Lorav — approval வேணும்', body: `${me.name}: ${asked} மாற்றம் / delete கேக்குறாங்க`, url: '/#approvals' }); } catch { /* push is best effort */ } }
     return json({ results: out });
   }
   if (p === '/approvals' && m === 'GET') {

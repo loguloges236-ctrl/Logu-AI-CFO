@@ -334,7 +334,7 @@ function usedItemIds() {
 function dupSheet() {
   const used = usedItemIds(); const rows = [];
   const html = dupGroups().map((g) => { const keep = g.find((x) => used.has(x.id)) || g[0];
-    return `<div class="line"><b>${esc(g[0].name)}</b> <span class="small muted">× ${g.length}</span>${g.filter((x) => x.id !== keep.id).map((x) => { const k = rows.push(x) - 1; return used.has(x.id) ? `<div class="small muted">• ஒரு copy bill / purchase / stock-ல use ஆகியிருக்கு — நீக்க முடியாது</div>` : `<label class="row small" style="gap:8px"><input type="checkbox" class="dpck" data-k="${k}"><span class="grow">Copy நீக்கு</span></label>`; }).join('')}<div class="small pos">✅ ஒன்னு வெச்சுக்கும்</div></div>`; }).join('');
+    return `<div class="line"><b>${esc(g[0].name)}</b> <span class="small muted">× ${g.length}</span>${g.filter((x) => x.id !== keep.id).map((x) => { const k = rows.push(x) - 1; return used.has(x.id) ? `<div class="small muted">• ஒரு copy bill / purchase / stock-ல use ஆகியிருக்கு — நீக்க முடியாது</div>` : `<label class="row small" style="gap:8px"><input type="checkbox" class="dpck" data-k="${k}"><span class="grow">இந்த copy நீக்கு</span></label>`; }).join('')}<div class="small pos">✅ ஒன்னு வெச்சுக்கும்</div></div>`; }).join('');
   sheet('🧹 Duplicate items', `<p class="small muted">ஒவ்வொரு பெயருக்கும் ஒன்னு வெச்சுக்கும். நீக்க வேண்டியதை ✔ tick பண்ணுங்க.</p>${tickBar('dpck')}${html}
   <button style="width:100%;margin-top:8px" ${act(async () => { const ids = ticked('dpck').map((k) => rows[k].id); if (!ids.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); await St.removeMany('item', ids); closeSheet(); toast(`✅ ${ids.length} duplicate நீக்கியாச்சு`); render(); })}>🗑️ Tick பண்ணின <span class="dpck-n">0</span> நீக்கு</button>`);
 }
