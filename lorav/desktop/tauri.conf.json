@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Lorav CFO",
+  "version": "1.0.0",
+  "identifier": "dev.lorav.cfo",
+  "build": { "frontendDist": "https://lorav-cfo.82gpj92hfn.workers.dev" },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      { "title": "Lorav CFO", "width": 460, "height": 860, "minWidth": 360, "minHeight": 560, "resizable": true, "center": true }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "windows": { "webviewInstallMode": { "type": "downloadBootstrapper" }, "nsis": { "installMode": "currentUser" } }
+  }
+}

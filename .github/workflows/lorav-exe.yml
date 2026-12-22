@@ -1,0 +1,36 @@
+name: Lorav CFO Windows app
+on:
+  workflow_dispatch:
+  push:
+    branches: [lorav]
+    paths: ['lorav/desktop/**', '.github/workflows/lorav-exe.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: lorav/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Icons from the Lorav logo
+        run: npx --yes @tauri-apps/cli@2.13.1 icon ../public/lorav-icon-512.png -o icons
+      - name: Build
+        run: npx --yes @tauri-apps/cli@2.13.1 build
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p out
+          cp target/release/lorav-cfo.exe "out/Lorav-CFO.exe"
+          cp target/release/bundle/nsis/*.exe "out/Lorav-CFO-Setup.exe"
+          ls -la out
+      - name: Publish
+        env: { GH_TOKEN: '${{ github.token }}' }
+        shell: bash
+        run: |
+          gh release view lorav-exe >/dev/null 2>&1 || gh release create lorav-exe --target lorav --title "Lorav CFO for Windows" --notes "Lorav CFO Windows app"
+          gh release upload lorav-exe out/Lorav-CFO.exe out/Lorav-CFO-Setup.exe --clobber

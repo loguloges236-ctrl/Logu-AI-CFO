@@ -1,0 +1,1 @@
+{ "identifier": "default", "description": "no native permissions for the page", "windows": ["main"], "permissions": [] }
