@@ -31,6 +31,8 @@ jobs:
           npm i -g @bubblewrap/cli@1.28.1
           # bubblewrap looks for <sdk>/tools/bin/sdkmanager; point it at the installed command-line tools
           CT=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/ | sort -V | tail -1); [ -e "$ANDROID_HOME/tools" ] || ln -s "$CT" "$ANDROID_HOME/tools"
+          # bubblewrap stops when gradle prints too much: keep gradle to errors only
+          mkdir -p ~/.gradle && printf 'org.gradle.logging.level=quiet\norg.gradle.warning.mode=none\norg.gradle.console=plain\n' >> ~/.gradle/gradle.properties
           mkdir -p ~/.bubblewrap
           echo "{\"jdkPath\":\"$JAVA_HOME\",\"androidSdkPath\":\"$ANDROID_HOME\"}" > ~/.bubblewrap/config.json
           yes | bubblewrap update --skipVersionUpgrade --manifest=./twa-manifest.json || true
