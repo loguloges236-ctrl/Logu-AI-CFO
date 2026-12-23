@@ -1,5 +1,5 @@
 // Lorav CFO — D1 schema (applied automatically on first request). Business data is only ever stored encrypted.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)`,
   // users: login = email or mobile. Server keeps only a hash of the auth secret. pw_wrapped / priv_enc are sealed on the device.
@@ -18,6 +18,10 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id INTEGER, p256dh TEXT, auth TEXT, created TEXT)`,
   `CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, user_id INTEGER, at TEXT, blob TEXT)`,
   // big files (catalog pages), one row per page, sealed on the admin's phone with the business key
+  // attendance: times are the server's clock (staff cannot change them); places are sealed on the phone to the business attendance key — only admin / accountant can open them
+  `CREATE TABLE IF NOT EXISTS att (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, day TEXT NOT NULL, in_ts TEXT, out_ts TEXT, in_loc TEXT, out_loc TEXT, late INTEGER DEFAULT 0, UNIQUE(user_id, day))`,
+  `CREATE TABLE IF NOT EXISTS att_pt (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, day TEXT NOT NULL, ts TEXT NOT NULL, loc TEXT)`,
+  `CREATE INDEX IF NOT EXISTS att_pt_ud ON att_pt(user_id, day)`,
   `CREATE TABLE IF NOT EXISTS files (id TEXT NOT NULL, part INTEGER NOT NULL, upd TEXT, by INTEGER, blob TEXT, PRIMARY KEY(id, part))`,
 ];
 // columns added after first release (each one may already exist on a new database)

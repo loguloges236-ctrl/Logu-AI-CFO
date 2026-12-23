@@ -182,6 +182,42 @@ async function api(req, env, url) {
   }
 
   // ---------- users (admin) ----------
+  // ---------- attendance ----------
+  if (p.startsWith('/att')) {
+    const day = new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10); const ts = nowIso();
+    const loc = (v) => (typeof v === 'string' && v.length <= 2000 ? v : null);
+    const mine = () => env.DB.prepare('SELECT * FROM att WHERE user_id=? AND day=?').bind(me.id, day).first();
+    if (p === '/att/me' && m === 'GET') { const r = await mine(); return json({ day, now: ts, in_ts: r?.in_ts || null, out_ts: r?.out_ts || null }); }
+    if (p === '/att/in' && m === 'POST') {
+      const r = await mine(); if (r && !r.out_ts) return bad('ஏற்கனவே check-in ஆயிருக்கு');
+      const late = Math.max(0, Math.min(720, Math.round(Number(body.late) || 0)));
+      if (r) await env.DB.prepare('UPDATE att SET out_ts=NULL, out_loc=NULL WHERE id=?').bind(r.id).run(); // came back after check-out: same day continues
+      else await env.DB.prepare('INSERT INTO att(user_id,day,in_ts,in_loc,late) VALUES(?,?,?,?,?)').bind(me.id, day, ts, loc(body.loc), late).run();
+      await env.DB.prepare('INSERT INTO att_pt(user_id,day,ts,loc) VALUES(?,?,?,?)').bind(me.id, day, ts, loc(body.loc)).run();
+      await audit(env, req, me.id, 'check-in', 'att', day);
+      if (!r && late > 0) { try { await pushAdmins(env, { title: '🕘 Lorav — late', body: `${me.name}: ${late} நிமிஷம் late-ஆ check-in`, url: '/#att' }); } catch { /* best effort */ } }
+      return json({ day, in_ts: r ? r.in_ts : ts, out_ts: null });
+    }
+    if (p === '/att/out' && m === 'POST') {
+      const r = await mine(); if (!r || r.out_ts) return bad('முதல்ல check-in பண்ணுங்க');
+      await env.DB.batch([env.DB.prepare('UPDATE att SET out_ts=?, out_loc=? WHERE id=?').bind(ts, loc(body.loc), r.id), env.DB.prepare('INSERT INTO att_pt(user_id,day,ts,loc) VALUES(?,?,?,?)').bind(me.id, day, ts, loc(body.loc))]);
+      await audit(env, req, me.id, 'check-out', 'att', day);
+      return json({ day, in_ts: r.in_ts, out_ts: ts });
+    }
+    if (p === '/att/pt' && m === 'POST') { // the route while working: one point every few minutes while the app is open
+      const r = await mine(); if (!r || r.out_ts || !loc(body.loc)) return json({ ok: false });
+      const last = await env.DB.prepare('SELECT ts FROM att_pt WHERE user_id=? AND day=? ORDER BY id DESC LIMIT 1').bind(me.id, day).first();
+      if (last && Date.now() - Date.parse(last.ts) < 3.5 * 60000) return json({ ok: false, wait: true });
+      await env.DB.prepare('INSERT INTO att_pt(user_id,day,ts,loc) VALUES(?,?,?,?)').bind(me.id, day, ts, body.loc).run(); return json({ ok: true });
+    }
+    if (!(admin || myRoles.includes('accountant'))) return bad('Admin / Accountant மட்டும்', 403);
+    if (p === '/att/list' && m === 'GET') {
+      const from = String(url.searchParams.get('from') || day).slice(0, 10); const to = String(url.searchParams.get('to') || from).slice(0, 10);
+      return json({ day, rows: await all(env, 'SELECT a.*, u.name, (SELECT COUNT(*) FROM att_pt t WHERE t.user_id=a.user_id AND t.day=a.day) AS pts FROM att a JOIN users u ON u.id=a.user_id WHERE a.day BETWEEN ? AND ? ORDER BY a.day, a.in_ts', from, to) });
+    }
+    if (p === '/att/pts' && m === 'GET') return json(await all(env, 'SELECT ts, loc FROM att_pt WHERE user_id=? AND day=? ORDER BY id', Number(url.searchParams.get('user')), String(url.searchParams.get('day') || day).slice(0, 10)));
+    return bad('not found', 404);
+  }
   if (p === '/users' && m === 'GET') {
     if (!admin) return bad('Admin மட்டும்', 403);
     const rows = await all(env, 'SELECT id, login, name, roles, status, pending, pub_jwk, created, approved, last_login, last_seen FROM users ORDER BY status, id');
@@ -330,6 +366,7 @@ async function sendDueNotes(env) {
   if (due.length) await env.DB.prepare('DELETE FROM notes WHERE at<=?').bind(key).run();
   await env.DB.prepare('DELETE FROM login_fail WHERE ts<?').bind(new Date(Date.now() - 86400000).toISOString()).run();
   await env.DB.prepare('DELETE FROM req_log WHERE ts<?').bind(new Date(Date.now() - 86400000).toISOString()).run();
+  await env.DB.prepare('DELETE FROM att_pt WHERE day<?').bind(new Date(Date.now() - 120 * 86400000).toISOString().slice(0, 10)).run(); // route points kept 4 months
   return sent;
 }
 

@@ -1,5 +1,6 @@
 // Lorav CFO — business app (iPhone PWA for the admin, Android APK for staff). Vanilla JS, no build step.
 import * as St from './lib/store.js';
+import * as Z from './lib/zk.js';
 import * as B from './lib/biz.js';
 import { ROLES, KINDS, canWrite, seesMoney, seesPrices, isAdmin } from './lib/roles.js';
 import { reply as chatReply } from './lib/chat.js';
@@ -88,7 +89,7 @@ function showRequest(st, reset) {
 // ---------- app shell ----------
 const TABS = () => [['home', '🏠', 'முகப்பு'], ...(can('bill') ? [['bill', '🧾', 'Bill']] : []), ['stock', '📦', 'Stock'], ...(can('customer') || money() ? [['party', '👥', 'Party']] : []), ['more', '☰', 'More']];
 function start() {
-  TAB = (location.hash || '#home').slice(1).split('/')[0]; if (!TABS().some(([k]) => k === TAB) && !['users', 'approvals'].includes(TAB)) TAB = 'home';
+  TAB = (location.hash || '#home').slice(1).split('/')[0]; if (!TABS().some(([k]) => k === TAB) && !['users', 'approvals', 'att'].includes(TAB)) TAB = 'home';
   $('#app').innerHTML = `<header><img src="/logo.png" alt=""><h1>${esc(setting().business || 'LORAV')} <span class="pill">${esc(R().map((r) => ROLES[r]?.label).join(', '))}</span></h1><span id="net" class="small"></span><button ${act(async () => { await St.sync(); render(); toast('Updated'); })}>↻</button></header>
   <main id="main"></main><button id="chatbtn">💬</button>
   <div id="chat"><header><h1>Lorav Chat</h1><button ${act(() => $('#chat').classList.remove('on'))}>மூடு</button></header><div class="msgs" id="msgs"><div class="m bot">வணக்கம் ${esc(me().name)} 🙏 "help" type பண்ணுங்க.</div></div><form id="chatf"><button type="button" class="sec" ${act(chatFile)} title="PDF / Excel">📎</button><input id="chatin" placeholder='"Abinaya 9W bulb 50 bill"' autocomplete="off"><button>➤</button></form></div>
@@ -96,16 +97,17 @@ function start() {
   $('#chatbtn').onclick = () => $('#chat').classList.add('on');
   $('#chatf').onsubmit = onChat;
   render();
+  attStart();
   clearInterval(window.__sync); window.__sync = setInterval(async () => { if (document.visibilityState === 'visible' && St.S.me) { await St.sync().catch(() => {}); if (!$('#sheet') && !BILL) render(); } }, 60000);
 }
-window.addEventListener('hashchange', () => { if (!St.S.me) return; TAB = location.hash.slice(1).split('/')[0] || 'home'; if (!/^#bill\/(new|edit)/.test(location.hash)) BILL = null; if (TAB !== 'users') USERS = null; if (TAB !== 'approvals') APS = null; render(); });
+window.addEventListener('hashchange', () => { if (!St.S.me) return; TAB = location.hash.slice(1).split('/')[0] || 'home'; if (!/^#bill\/(new|edit)/.test(location.hash)) BILL = null; if (TAB !== 'users') USERS = null; if (TAB !== 'approvals') APS = null; if (TAB !== 'att') ATTL = null; render(); });
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 10 * 60000 && St.S.me) { St.lock(); boot(); } });
 function render() {
   if (!St.S.me) return;
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === TAB));
   const n = $('#net'); if (n) n.textContent = St.S.online ? '' : '📴 offline' + (St.S.outbox.length ? ` (${St.S.outbox.length})` : '');
-  const v = { home, bill: billPage, stock: stockPage, party: partyPage, more: morePage, users: usersPage, approvals: approvalsPage }[TAB] || home;
+  const v = { home, bill: billPage, stock: stockPage, party: partyPage, more: morePage, users: usersPage, approvals: approvalsPage, att: attPage }[TAB] || home;
   $('#main').innerHTML = v();
   if (TAB === 'home') loadAdminBox();
   clearTimeout(window.__sum); window.__sum = setTimeout(scheduleSummary, 4000);
@@ -115,7 +117,7 @@ function render() {
 function home() {
   const d = B.dashboard(D(), costs(), { fin: money(), mode: mode() });
   const recent = [...D().bill].sort(byDate).slice(0, 5);
-  return `${isAdmin(R()) ? `<div id="adminbox"></div>` : ''}
+  return `${isAdmin(R()) ? `<div id="adminbox"></div>` : ''}${attCard()}
   <div class="tiles">${can('bill') ? `<a class="tile" href="#bill/new"><b>🧾</b>புது Bill</a>` : ''}${can('payment') ? `<a class="tile" ${act(() => paymentSheet())}><b>💰</b>Payment வாங்கு</a>` : ''}${can('stockmove') ? `<a class="tile" ${act(() => stockSheet())}><b>📦</b>Stock உள்ள / வெளிய</a>` : ''}${can('purchase') ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>Cash closing</a>` : ''}</div>
   ${prices() ? `<div class="grid2"><div class="stat"><div class="l">இன்னைக்கு sale (${d.today_bills})</div><div class="v">₹${f(d.today_sales)}</div></div><div class="stat"><div class="l">இன்னைக்கு collection</div><div class="v pos">₹${f(d.today_coll)}</div></div>
   <div class="stat"><div class="l">இந்த மாசம் sale</div><div class="v">₹${f(d.month_sales)}</div></div><div class="stat"><div class="l">வர வேண்டியது</div><div class="v neg">₹${f(d.outstanding)}</div></div>
@@ -452,10 +454,118 @@ document.addEventListener('change', (e) => {
   if (el.id === 'palloc') { PUR.alloc = el.value; purchaseSheet(); } if (el.id === 'pitc') { PUR.itc = el.value === '1'; purchaseSheet(); }
 });
 
+// ---------- ATTENDANCE (check-in / out with place, route while working) ----------
+// Times come from the server clock. Places are sealed on this phone to the attendance key: only admin / accountant can open them.
+let ATT = null; let ATTL = null; let ATTD = ''; let ATTM = ''; let ATTPRIV = null;
+const staffUser = () => !isAdmin(R());
+const hm = (t) => (t ? new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : ''); // staff work in India: show India time everywhere
+const hrs = (a, b) => { const m = Math.max(0, Math.round(((b ? Date.parse(b) : Date.now()) - Date.parse(a)) / 60000)); return `${Math.floor(m / 60)}h ${m % 60}m`; };
+const mapUrl = (l) => `https://www.google.com/maps?q=${l.lat},${l.lng}`;
+const km = (a, b) => { const R0 = 6371, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lng - a.lng) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 2 * R0 * Math.asin(Math.sqrt(h)); };
+function getLoc() {
+  return new Promise((ok, bad) => {
+    if (!navigator.geolocation) return bad(new Error('இந்த phone-ல location வசதி இல்லை'));
+    navigator.geolocation.getCurrentPosition((p) => ok({ lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), acc: Math.round(p.coords.accuracy || 0) }),
+      (e) => bad(new Error(e.code === 1 ? 'Location permission இல்லை — phone Settings-ல இந்த app-க்கு Location "Allow" பண்ணுங்க, அப்புறம் மறுபடி அழுத்துங்க' : 'Location கிடைக்கல — GPS / Location on பண்ணி மறுபடி முயற்சி பண்ணுங்க')),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  });
+}
+async function sealLoc(l) { const pub = setting().att_pub; if (!pub) throw new Error('Admin இன்னும் attendance setup பண்ணல — admin ஒரு தடவை app திறந்தா தானா ஆயிடும்'); return Z.eciesSeal(pub, l); }
+// admin: make the attendance key once (private half kept under the money key, public half in the shared settings)
+async function attKeySetup() {
+  if (!isAdmin(R()) || !money() || setting().att_pub) return;
+  let k = D().finsetting.find((x) => x.id === 'att_key');
+  if (!k) { const kp = await Z.makeInboxKeys(); await St.save('finsetting', { id: 'att_key', priv: kp.privJwk }); k = { priv: kp.privJwk }; }
+  const { kty, crv, x, y } = k.priv; await St.save('setting', { ...setting(), att_pub: { kty, crv, x, y } });
+}
+async function openLoc(blob) {
+  if (!blob) return null;
+  if (!ATTPRIV) ATTPRIV = D().finsetting.find((x) => x.id === 'att_key')?.priv; if (!ATTPRIV) return null;
+  try { return await Z.eciesOpen(ATTPRIV, blob); } catch { return null; }
+}
+function lateMin() { const st = setting().att_start || '09:30'; const [h, m] = st.split(':').map(Number); const n = new Date(Date.now() + 5.5 * 3600000); return Math.max(0, n.getUTCHours() * 60 + n.getUTCMinutes() - (h * 60 + m)); }
+function attStart() {
+  attKeySetup().catch(() => {});
+  if (!staffUser()) return;
+  St.api('/att/me').then((r) => { ATT = r; if (TAB === 'home') render(); }).catch(() => {});
+  clearInterval(window.__trail); window.__trail = setInterval(trailPoint, 5 * 60000);
+}
+async function trailPoint() {
+  if (!ATT || !ATT.in_ts || ATT.out_ts || document.visibilityState !== 'visible' || !St.S.me) return;
+  try { const l = await getLoc(); await St.api('/att/pt', { method: 'POST', body: { loc: await sealLoc(l) } }); } catch { /* next time */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(trailPoint, 3000); });
+function attCard() {
+  if (!staffUser() || !ATT) return '';
+  if (!ATT.in_ts || ATT.out_ts) return `<div class="card" style="margin-bottom:10px"><div class="row"><span class="grow">🕘 <b>Attendance</b><div class="muted small">${ATT.out_ts ? `இன்னைக்கு ${hm(ATT.in_ts)} – ${hm(ATT.out_ts)} (${hrs(ATT.in_ts, ATT.out_ts)})` : 'இன்னும் check-in பண்ணல'}</div></span>
+    <button ${act(checkIn)}>${ATT.out_ts ? '↩️ மறுபடி Check-in' : '✅ Check-in'}</button></div></div>`;
+  return `<div class="card" style="margin-bottom:10px;border-color:#22c55e"><div class="row"><span class="grow">🟢 <b>வேலையில</b> — ${hm(ATT.in_ts)} முதல்<div class="muted small">⏱ ${hrs(ATT.in_ts)} • 📍 app திறந்திருக்கும்போது இடம் பதிவாகும்</div></span><button class="sec" ${act(checkOut)}>🔚 Check-out</button></div></div>`;
+}
+async function checkIn() {
+  toast('📍 இடம் பார்க்கிறேன்…'); const l = await getLoc(); const late = ATT && ATT.out_ts ? 0 : lateMin();
+  ATT = await St.api('/att/in', { method: 'POST', body: { loc: await sealLoc(l), late } });
+  toast(late ? `✅ Check-in ${hm(ATT.in_ts)} — ${late} நிமிஷம் late` : `✅ Check-in ${hm(ATT.in_ts)}`); render();
+}
+async function checkOut() {
+  if (!confirm('இன்னைக்கு வேலை முடிஞ்சதா? Check-out பண்ணட்டுமா?')) return;
+  toast('📍 இடம் பார்க்கிறேன்…'); let loc = null; try { loc = await sealLoc(await getLoc()); } catch (e) { toast('⚠️ ' + e.message); }
+  ATT = await St.api('/att/out', { method: 'POST', body: { loc } }); toast(`🔚 Check-out ${hm(ATT.out_ts)} • ${hrs(ATT.in_ts, ATT.out_ts)}`); render();
+}
+async function loadAtt(from, to) {
+  const r = await St.api(`/att/list?from=${from}&to=${to}`);
+  for (const x of r.rows) { x.inL = await openLoc(x.in_loc); x.outL = await openLoc(x.out_loc); }
+  return r;
+}
+function attPage() {
+  ATTD = ATTD || B.today();
+  if (!ATTL) { Promise.all([loadAtt(ATTD, ATTD), isAdmin(R()) ? St.listUsers().catch(() => []) : []]).then(([r, users]) => { ATTL = { ...r, users }; render(); }).catch((e) => toast('❌ ' + e.message)); return '<a href="#more" class="small">← More</a><div class="muted">Loading…</div>'; }
+  const s = setting(); const shop = s.shop_loc;
+  const staff = (ATTL.users || []).filter((u) => u.status === 'active' && !u.roles.includes('admin'));
+  const absent = staff.filter((u) => !ATTL.rows.some((x) => x.user_id === u.id));
+  const place = (l) => (l ? `<a href="${mapUrl(l)}" target="_blank" rel="noopener">📍 map</a>${shop ? ` <span class="muted">(shop-ல இருந்து ${km(shop, l).toFixed(1)} km)</span>` : ''}` : '<span class="muted">இடம் இல்லை</span>');
+  return `<a href="#more" class="small">← More</a><h2>🕘 Attendance</h2>
+  <div class="row"><input type="date" id="attday" value="${ATTD}" style="flex:1"><button class="sec" ${act(() => { ATTD = $('#attday').value || B.today(); ATTL = null; render(); })}>பார்</button><button class="sec" ${act(() => { ATTL = null; render(); })}>🔄</button></div>
+  <div class="card" style="margin-top:8px">${ATTL.rows.map((x) => `<div class="line" style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row"><b class="grow">${esc(x.name)}</b>${x.out_ts ? '<span class="pill">முடிஞ்சது</span>' : '<span class="pill ok">🟢 வேலையில</span>'}</div>
+    <div class="small">✅ In ${hm(x.in_ts)} ${x.late ? `<span class="pill bad">${x.late} நிமி late</span>` : ''} • ${place(x.inL)}${isAdmin(R()) && x.inL ? ` <a ${act(async () => { await St.save('setting', { ...setting(), shop_loc: { lat: x.inL.lat, lng: x.inL.lng } }); toast('🏪 Shop இடம் save ஆச்சு'); render(); })}>🏪 இது shop</a>` : ''}</div>
+    <div class="small">🔚 Out ${x.out_ts ? hm(x.out_ts) + ' • ' + place(x.outL) : '—'} • ⏱ ${hrs(x.in_ts, x.out_ts)}</div>
+    <button class="sec small" style="margin-top:4px" ${act(() => routeSheet(x))}>🗺️ Route (${x.pts} இடம்)</button></div>`).join('') || '<div class="muted">இந்த நாள் யாரும் check-in பண்ணல</div>'}</div>
+  ${absent.length ? `<h3>❌ வரல (${absent.length})</h3><div class="card">${absent.map((u) => `<div class="row small"><span class="grow">${esc(u.name)}</span><span class="muted">${esc(u.roles.map((r) => ROLES[r]?.label).join(', '))}</span></div>`).join('')}</div>` : ''}
+  <h2>📅 மாச report</h2><div class="row"><input type="month" id="attmon" value="${ATTM || ATTD.slice(0, 7)}" style="flex:1"><button class="sec" ${act(() => { ATTM = $('#attmon').value; attMonthBox('attmonth', ATTM); })}>பார்</button><button class="sec" ${act(() => attExcel($('#attmon').value))}>⬇️ Excel</button></div><div id="attmonth"></div>
+  ${isAdmin(R()) ? `<h2>⚙️ வேலை நேரம்</h2><div class="card">${form([{ k: 'start', label: 'வேலை ஆரம்பம் (இதுக்கு மேல check-in = late, உங்களுக்கு notification)', type: 'time', val: s.att_start || '09:30' }], async (d) => { await St.save('setting', { ...setting(), att_start: d.start || '09:30' }); toast('✅ Saved'); })}
+    <div class="muted small" style="margin-top:6px">${shop ? '🏪 Shop இடம் set ஆயிருக்கு — ஒவ்வொரு check-in-க்கும் shop-ல இருந்து தூரம் காட்டும்.' : '🏪 Shop இடம் set பண்ண: shop-ல நின்னு check-in பண்ணின ஒருத்தரோட "🏪 இது shop" அழுத்துங்க.'}<br>📍 இடம் staff app திறந்திருக்கும்போது மட்டும் பதிவாகும் (5 நிமிஷத்துக்கு ஒரு தடவை). Phone lock / app மூடினா அந்த நேரம் பதிவாகாது.</div></div>` : ''}`;
+}
+async function routeSheet(x) {
+  const pts = await St.api(`/att/pts?user=${x.user_id}&day=${x.day}`); const ls = [];
+  for (const p of pts) { const l = await openLoc(p.loc); if (l) ls.push({ ...l, ts: p.ts }); }
+  let dist = 0; for (let i = 1; i < ls.length; i++) dist += km(ls[i - 1], ls[i]);
+  const step = Math.max(1, Math.ceil(ls.length / 10)); const pick = ls.filter((_, i) => i % step === 0 || i === ls.length - 1).slice(-10);
+  const dir = pick.length > 1 ? `https://www.google.com/maps/dir/${pick.map((l) => `${l.lat},${l.lng}`).join('/')}` : '';
+  sheet(`🗺️ ${x.name} — ${x.day}`, `<div class="muted small">${ls.length} இடம் • சுமார் ${dist.toFixed(1)} km நகர்ந்தாங்க</div>${dir ? `<a class="btn" style="display:block;text-align:center;margin:8px 0" href="${dir}" target="_blank" rel="noopener">🗺️ Google Maps-ல route பார்</a>` : ''}
+  ${ls.map((l) => `<div class="row small"><span class="grow">${hm(l.ts)}</span><span class="muted">±${l.acc}m</span><a href="${mapUrl(l)}" target="_blank" rel="noopener">📍 map</a></div>`).join('') || '<div class="muted">இடம் பதிவாகல</div>'}`);
+}
+async function attMonth(mon) {
+  const last = new Date(Date.UTC(+mon.slice(0, 4), +mon.slice(5, 7), 0)).toISOString().slice(0, 10);
+  const r = await St.api(`/att/list?from=${mon}-01&to=${last}`); const by = {};
+  for (const x of r.rows) { const b = by[x.user_id] = by[x.user_id] || { name: x.name, days: 0, late: 0, min: 0, rows: [] }; b.days++; if (x.late) b.late++; if (x.out_ts) b.min += Math.round((Date.parse(x.out_ts) - Date.parse(x.in_ts)) / 60000); b.rows.push(x); }
+  return Object.values(by).sort((a, b) => a.name.localeCompare(b.name));
+}
+async function attMonthBox(id, mon) {
+  const el = document.getElementById(id); if (!el || !(isAdmin(R()) || R().includes('accountant'))) return;
+  try { const list = await attMonth(mon); el.innerHTML = `<div class="card"><div class="muted small">📅 ${mon} attendance</div>${list.map((b) => `<div class="row small"><span class="grow"><b>${esc(b.name)}</b></span><span>${b.days} நாள்</span><span class="${b.late ? 'neg' : 'muted'}">${b.late} late</span><span class="muted">${Math.floor(b.min / 60)}h</span></div>`).join('') || '<div class="muted small">இந்த மாசம் attendance இல்லை</div>'}</div>`; } catch { /* offline */ }
+}
+async function attExcel(mon) {
+  mon = mon || B.today().slice(0, 7); const list = await attMonth(mon); await loadScript('/vendor/xlsx.full.min.js'); const X = window.XLSX;
+  const sum = [['Staff', 'நாள்', 'Late நாள்', 'மொத்த மணி']].concat(list.map((b) => [b.name, b.days, b.late, +(b.min / 60).toFixed(1)]));
+  const daily = [['தேதி', 'Staff', 'In', 'Out', 'மணி', 'Late நிமி', 'In இடம்', 'Out இடம்']];
+  for (const b of list) for (const x of b.rows) { const i = await openLoc(x.in_loc); const o = await openLoc(x.out_loc); daily.push([x.day, b.name, hm(x.in_ts), hm(x.out_ts), x.out_ts ? +((Date.parse(x.out_ts) - Date.parse(x.in_ts)) / 3600000).toFixed(2) : '', x.late || 0, i ? mapUrl(i) : '', o ? mapUrl(o) : '']); }
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(sum), 'Summary'); X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(daily), 'Daily');
+  X.writeFile(wb, `Lorav-attendance-${mon}.xlsx`);
+}
+
 // ---------- MORE ----------
 function morePage() {
   const s = setting(); const adm = isAdmin(R());
-  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
+  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${adm || R().includes('accountant') ? `<a class="tile" href="#att"><b>🕘</b>Attendance</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
   ${adm ? `<h2>🏢 Business விவரம் (bill-ல வரும்)</h2><div class="card">${form([{ k: 'business', label: 'Business பெயர்', val: s.business, full: true }, { k: 'gstin', label: 'GSTIN', val: s.gstin }, { k: 'state_code', label: 'State code', val: s.state_code || '33' }, { k: 'address', label: 'Address', val: s.address, full: true }, { k: 'phone', label: 'Phone', val: s.phone }, { k: 'email', label: 'Email', val: s.email },
     { k: 'bank_name', label: 'Bank', val: s.bank_name }, { k: 'bank_ac', label: 'A/c no', val: s.bank_ac }, { k: 'bank_ifsc', label: 'IFSC', val: s.bank_ifsc }, { k: 'upi', label: 'UPI ID (QR-க்கு)', val: s.upi }, { k: 'prefix', label: 'Bill prefix', val: s.prefix || 'LRV' },
     { k: 'terms', label: 'Bill கீழ வர்ற வரி', val: s.terms, full: true }, { k: 'summary_hour', label: 'Daily summary நேரம் (மணி 0-23, India)', type: 'number', val: s.summary_hour ?? 21 }], async (d) => { await saveRec('setting', { ...s, ...d, id: 'main' }); await St.api('/settings', { method: 'POST', body: { business: d.business } }).catch(() => {}); render(); })}</div>` : ''}
@@ -536,7 +646,8 @@ function closingSheet() {
 function staffPaySheet() {
   const list = [...D().staffpay].sort(byDate); const names = [...new Set(list.map((x) => x.name))];
   const sum = names.map((n) => { const r = list.filter((x) => x.name === n); const adv = r.filter((x) => x.kind === 'advance').reduce((a, x) => a + Number(x.amount), 0) - r.filter((x) => x.kind === 'recover').reduce((a, x) => a + Number(x.amount), 0); return { n, adv }; });
-  sheet('👷 சம்பளம் / Advance', `${sum.map((x) => `<div class="row"><span class="grow">${esc(x.n)}</span><span class="small">Advance மீதி</span><b>₹${f(x.adv)}</b></div>`).join('')}
+  setTimeout(() => attMonthBox('attsum', B.today().slice(0, 7)), 0);
+  sheet('👷 சம்பளம் / Advance', `<div id="attsum"></div>${sum.map((x) => `<div class="row"><span class="grow">${esc(x.n)}</span><span class="small">Advance மீதி</span><b>₹${f(x.adv)}</b></div>`).join('')}
   ${form([{ k: 'name', label: 'Staff பெயர்', req: true, list: 'staffnames' }, { k: 'kind', label: 'என்ன', type: 'select', opts: [['salary', 'சம்பளம்'], ['advance', 'Advance குடுத்தது'], ['recover', 'Advance சம்பளத்துல கழிச்சது']] }, { k: 'amount', label: 'தொகை ₹', type: 'number', req: true }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['cash', 'upi', 'bank'] }, { k: 'date', label: 'தேதி', type: 'date' }, { k: 'note', label: 'Note' }], async (d) => { await saveRec('staffpay', { name: d.name.trim(), kind: d.kind, amount: Number(d.amount), mode: d.kind === 'recover' ? 'credit' : d.mode, date: d.date, note: d.note }); staffPaySheet(); })}<datalist id="staffnames">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
   <h3>சமீபத்தியது</h3>${list.slice(0, 15).map((x) => `<div class="row small"><span class="grow">${x.date} • ${esc(x.name)} • ${x.kind}</span><b>₹${f(x.amount)}</b></div>`).join('')}`);
 }
