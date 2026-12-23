@@ -530,7 +530,7 @@ function attPage() {
     <div class="small">🔚 Out ${x.out_ts ? hm(x.out_ts) + ' • ' + place(x.outL) : '—'} • ⏱ ${hrs(x.in_ts, x.out_ts)}</div>
     <button class="sec small" style="margin-top:4px" ${act(() => routeSheet(x))}>🗺️ Route (${x.pts} இடம்)</button></div>`).join('') || '<div class="muted">இந்த நாள் யாரும் check-in பண்ணல</div>'}</div>
   ${absent.length ? `<h3>❌ வரல (${absent.length})</h3><div class="card">${absent.map((u) => `<div class="row small"><span class="grow">${esc(u.name)}</span><span class="muted">${esc(u.roles.map((r) => ROLES[r]?.label).join(', '))}</span></div>`).join('')}</div>` : ''}
-  <h2>📅 மாச report</h2><div class="row"><input type="month" id="attmon" value="${ATTM || ATTD.slice(0, 7)}" style="flex:1"><button class="sec" ${act(() => { ATTM = $('#attmon').value; attMonthBox('attmonth', ATTM); })}>பார்</button><button class="sec" ${act(() => attExcel($('#attmon').value))}>⬇️ Excel</button></div><div id="attmonth"></div>
+  <h2>📅 மாச report</h2><div class="row"><input type="month" id="attmon" value="${ATTM || ATTD.slice(0, 7)}" style="flex:1"><button class="sec" ${act(() => { ATTM = $('#attmon').value; attMonthBox('attmonth', ATTM); })}>பார்</button><button class="sec" ${act(() => attExcel($('#attmon').value))}>⬇️ Excel</button></div><div id="attmonth"></div>${(setTimeout(() => attMonthBox('attmonth', ATTM || ATTD.slice(0, 7)), 0), '')}
   ${isAdmin(R()) ? `<h2>⚙️ வேலை நேரம்</h2><div class="card">${form([{ k: 'start', label: 'வேலை ஆரம்பம் (இதுக்கு மேல check-in = late, உங்களுக்கு notification)', type: 'time', val: s.att_start || '09:30' }], async (d) => { await St.save('setting', { ...setting(), att_start: d.start || '09:30' }); toast('✅ Saved'); })}
     <div class="muted small" style="margin-top:6px">${shop ? '🏪 Shop இடம் set ஆயிருக்கு — ஒவ்வொரு check-in-க்கும் shop-ல இருந்து தூரம் காட்டும்.' : '🏪 Shop இடம் set பண்ண: shop-ல நின்னு check-in பண்ணின ஒருத்தரோட "🏪 இது shop" அழுத்துங்க.'}<br>📍 இடம் staff app திறந்திருக்கும்போது மட்டும் பதிவாகும் (5 நிமிஷத்துக்கு ஒரு தடவை). Phone lock / app மூடினா அந்த நேரம் பதிவாகாது.</div></div>` : ''}`;
 }
@@ -547,6 +547,9 @@ async function attMonth(mon) {
   const last = new Date(Date.UTC(+mon.slice(0, 4), +mon.slice(5, 7), 0)).toISOString().slice(0, 10);
   const r = await St.api(`/att/list?from=${mon}-01&to=${last}`); const by = {};
   for (const x of r.rows) { const b = by[x.user_id] = by[x.user_id] || { name: x.name, days: 0, late: 0, min: 0, rows: [] }; b.days++; if (x.late) b.late++; if (x.out_ts) b.min += Math.round((Date.parse(x.out_ts) - Date.parse(x.in_ts)) / 60000); b.rows.push(x); }
+  // every approved staff gets a line, even with 0 days
+  const users = isAdmin(R()) ? await St.listUsers().catch(() => []) : [];
+  for (const u of users) if (u.status === 'active' && !u.roles.includes('admin') && !by[u.id]) by[u.id] = { name: u.name, days: 0, late: 0, min: 0, rows: [] };
   return Object.values(by).sort((a, b) => a.name.localeCompare(b.name));
 }
 async function attMonthBox(id, mon) {
