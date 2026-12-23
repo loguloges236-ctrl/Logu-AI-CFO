@@ -2,7 +2,7 @@
 // The server stores encrypted business records, hashes of login secrets, roles and an audit log.
 // It decides WHO may read / write WHAT (by role and record kind), but it can never read the business data itself.
 import { makeVapidKeys, sendPush } from './push.js';
-import { SCHEMA, SCHEMA_VERSION } from './schema.js';
+import { SCHEMA, SCHEMA_VERSION, ALTERS } from './schema.js';
 import { b64u, rand } from '../public/lib/zk.js';
 import { ROLES, canWrite, canRead, needsApproval, KINDS } from '../public/lib/roles.js';
 
@@ -22,6 +22,7 @@ async function ensureSchema(env) {
   if (schemaReady) return;
   try { const r = await env.DB.prepare("SELECT value FROM settings WHERE key='schema_version'").first(); if (r && Number(JSON.parse(r.value)) >= SCHEMA_VERSION) { schemaReady = true; return; } } catch { /* first run */ }
   await env.DB.batch(SCHEMA.map((q) => env.DB.prepare(q)));
+  for (const q of ALTERS) { try { await env.DB.prepare(q).run(); } catch { /* column already there */ } }
   await env.DB.prepare("INSERT INTO settings(key,value) VALUES('schema_version',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(String(SCHEMA_VERSION)).run();
   schemaReady = true;
 }
@@ -42,10 +43,13 @@ async function newSession(env, req, userId) {
 }
 async function sessionUser(env, req) {
   const tok = cookie(req, 'lorav_s'); if (!tok) return null;
-  const s = await env.DB.prepare('SELECT user_id, expires FROM sessions WHERE token_hash=?').bind(await sha(tok)).first();
+  const th = await sha(tok); const s = await env.DB.prepare('SELECT user_id, expires, seen FROM sessions WHERE token_hash=?').bind(th).first();
   if (!s || s.expires < nowIso()) return null;
   const u = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(s.user_id).first();
-  return u && u.status === 'active' ? u : null; // blocked users lose access at once
+  if (!u || u.status !== 'active') return null; // blocked users lose access at once
+  // "who is active now": the open app syncs every minute; note it at most once a minute to keep database writes low
+  if (!s.seen || Date.now() - Date.parse(s.seen) > 60000) { const t = nowIso(); try { await env.DB.batch([env.DB.prepare('UPDATE sessions SET seen=? WHERE token_hash=?').bind(t, th), env.DB.prepare('UPDATE users SET last_seen=? WHERE id=?').bind(t, u.id)]); } catch { /* best effort */ } }
+  return u;
 }
 async function audit(env, req, userId, action, kind = '', ref = '') {
   await env.DB.prepare('INSERT INTO audit(ts,user_id,action,kind,ref,ua) VALUES(?,?,?,?,?,?)').bind(nowIso(), userId, action, kind, String(ref).slice(0, 80), device(req.headers.get('User-Agent') || '')).run();
@@ -180,8 +184,10 @@ async function api(req, env, url) {
   // ---------- users (admin) ----------
   if (p === '/users' && m === 'GET') {
     if (!admin) return bad('Admin மட்டும்', 403);
-    const rows = await all(env, 'SELECT id, login, name, roles, status, pending, pub_jwk, created, approved, last_login FROM users ORDER BY status, id');
-    return json(rows.map((u) => { const pd = u.pending ? JSON.parse(u.pending) : null; return { id: u.id, login: u.login, name: u.name, roles: JSON.parse(u.roles || '[]'), status: u.status, pub_jwk: u.pub_jwk ? JSON.parse(u.pub_jwk) : null, created: u.created, approved: u.approved, last_login: u.last_login, request: pd ? { name: pd.name, ts: pd.ts, pub_jwk: pd.pub_jwk } : null }; }));
+    const rows = await all(env, 'SELECT id, login, name, roles, status, pending, pub_jwk, created, approved, last_login, last_seen FROM users ORDER BY status, id');
+    const ses = await all(env, 'SELECT user_id, created, seen, ua FROM sessions WHERE expires > ? ORDER BY seen DESC', nowIso()); const devs = {};
+    for (const x of ses) (devs[x.user_id] = devs[x.user_id] || []).push({ device: device(x.ua || ''), since: x.created, seen: x.seen });
+    return json(rows.map((u) => { const pd = u.pending ? JSON.parse(u.pending) : null; return { id: u.id, login: u.login, name: u.name, roles: JSON.parse(u.roles || '[]'), status: u.status, pub_jwk: u.pub_jwk ? JSON.parse(u.pub_jwk) : null, created: u.created, approved: u.approved, last_login: u.last_login, last_seen: u.last_seen, devices: devs[u.id] || [], request: pd ? { name: pd.name, ts: pd.ts, pub_jwk: pd.pub_jwk } : null }; }));
   }
   if (p === '/users/approve' && m === 'POST') {
     if (!admin) return bad('Admin மட்டும்', 403);
