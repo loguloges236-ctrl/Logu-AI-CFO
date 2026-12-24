@@ -342,6 +342,7 @@ function dupSheet() {
 }
 function stockPage() {
   return `<div class="grid2" style="margin-bottom:10px">${can('item') ? `<button ${act(() => itemSheet(null))}>➕ புது Item</button>` : ''}${can('stockmove') ? `<button class="sec" ${act(() => stockSheet())}>📦 Stock உள்ள / வெளிய</button>` : ''}${can('stockcount') ? `<button class="sec" ${act(() => countSheet())}>🔢 Stock எண்ணி போடு</button>` : ''}${can('item') ? `<button class="sec" ${act(() => importPick('item'))}>📥 Excel / PDF import</button>` : ''}<button class="sec" ${act(labelsSheet)}>🏷️ QR labels</button></div>
+  ${can('item') && unitBad().length ? `<div class="alert yellow" ${act(unitFixSheet)} style="margin-bottom:8px">🟡 ${unitBad().length} items-ல stock எண்ணிக்கை "Unit"-ல போயிருக்கு (உதா: "${esc(unitBad()[0].unit)}") — அதனால stock மைனஸ்-ஆ தெரியுது. 👉 சரி பண்ணு</div>` : ''}
   ${can('item') && dupGroups().length ? `<div class="alert yellow" ${act(dupSheet)} style="margin-bottom:8px">🟡 ${dupGroups().reduce((n, g) => n + g.length - 1, 0)} items ஒரே பெயர்ல திரும்ப திரும்ப இருக்கு — <b>🧹 சரி பண்ணு</b></div>` : ''}
   <input id="itemq" type="search" placeholder="🔍 item / HSN / barcode" value="${esc(Q.item || '')}" style="margin-bottom:8px"><div class="card" id="itemlist2">${itemRows()}</div>
   ${D().stockcount.length && isAdmin(R()) ? `<h2>🔢 Stock count (கவனிக்க)</h2><div class="card">${D().stockcount.filter((c) => !c.applied).map((c) => { const st = B.stockOf(D()); const it = itemOf(c.item); const diff = Number(c.qty) - (st[c.item] || 0); return `<div class="row"><span class="grow">${esc(it?.name || '?')} • எண்ணினது ${c.qty} • app ${f(st[c.item] || 0)} <span class="${diff ? 'neg' : 'pos'}">(${diff > 0 ? '+' : ''}${f(diff)})</span><div class="muted small">${esc(c.created_by || '')} • ${c.date}</div></span>${diff ? `<button class="sec" ${act(async () => { await saveRec('stockmove', { date: B.today(), item: c.item, qty: diff, why: 'count', note: 'Stock count adjust' }); await saveRec('stockcount', { ...c, applied: true }); render(); })}>Apply</button>` : ''}</div>`; }).join('') || '<div class="muted">எல்லாம் சரி</div>'}</div>` : ''}`;
@@ -454,6 +455,16 @@ document.addEventListener('change', (e) => {
   if (el.id === 'palloc') { PUR.alloc = el.value; purchaseSheet(); } if (el.id === 'pitc') { PUR.itc = el.value === '1'; purchaseSheet(); }
 });
 
+// ---------- items whose stock count went into the Unit box ----------
+const unitBad = () => D().item.filter((i) => B.unitFix(i.unit));
+function unitFixSheet() {
+  const st = B.stockOf(D()); const list = unitBad();
+  sheet('🔧 Unit-ல இருக்குற stock எண்ணிக்கை', `<div class="muted small">Unit-ல இருக்குற எண் → opening stock ஆகும், Unit "pcs" மாதிரி ஆகும். Tick பண்ணினது மட்டும் மாறும்.</div>${tickBar('ufck')}
+  ${list.map((i) => { const u = B.unitFix(i.unit); return `<label class="line small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="ufck" data-id="${i.id}" checked><span class="grow"><b>${esc(i.name)}</b><div class="muted">Unit "${esc(i.unit)}" → opening ${f(u.qty)}, unit ${esc(u.unit)}</div></span><span>stock ${f(st[i.id] || 0)} → <b>${f((st[i.id] || 0) + u.qty)}</b></span></label>`; }).join('')}
+  <button style="width:100%;margin-top:10px" ${act(async () => { const ids = new Set([...document.querySelectorAll('.ufck:checked')].map((x) => x.dataset.id)); let n = 0;
+    for (const i of list) { if (!ids.has(i.id)) continue; const u = B.unitFix(i.unit); await St.save('item', { ...i, unit: u.unit, opening: (Number(i.opening) || 0) + u.qty }); n++; if (n % 10 === 0) toast(`🔧 ${n}/${ids.size}…`); }
+    closeSheet(); toast(`✅ ${n} items சரி பண்ணியாச்சு`); render(); })}>🔧 Tick பண்ணின ${list.length} சரி பண்ணு</button>`);
+}
 // ---------- ATTENDANCE (check-in / out with place, route while working) ----------
 // Times come from the server clock. Places are sealed on this phone to the attendance key: only admin / accountant can open them.
 let ATT = null; let ATTL = null; let ATTD = ''; let ATTM = ''; let ATTPRIV = null;

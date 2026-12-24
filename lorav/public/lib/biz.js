@@ -87,6 +87,8 @@ export function dcStatus(db) {
   return { left, cover };
 }
 export const dcOpen = (db, cust, st = dcStatus(db)) => db.bill.filter((b) => b.type === 'challan' && (!cust || b.cust === cust) && Object.values(st.left[b.id] || {}).some((q) => q > 0));
+// a count typed into the Unit box ("470 pcs") → { qty: 470, unit: 'pcs' }; null when the unit is just a unit
+export function unitFix(u) { const m = String(u ?? '').trim().match(/^(\d+(?:\.\d+)?)\s*([A-Za-z.]{0,8})$/); return m ? { qty: Number(m[1]), unit: (m[2] || 'pcs').toLowerCase().replace(/\.$/, '') || 'pcs' } : null; }
 export function stockOf(db) {
   const q = {}; for (const it of db.item) q[it.id] = Number(it.opening) || 0; const st = dcStatus(db);
   for (const m of db.stockmove) q[m.item] = (q[m.item] || 0) + (Number(m.qty) || 0);
@@ -279,7 +281,7 @@ export function importRows(rows, what) {
   const out = [];
   if (what === 'item') {
     const c = { name: pick(h, /^(item|product)?\s*name|^item$|^product$|description|particulars|பெயர்/), hsn: pick(h, /hsn/), gst: pick(h, /gst|tax/), unit: pick(h, /unit|uom/), mrp: pick(h, /mrp/), retail: pick(h, /retail|sale|selling|^rate$|^price$/), dealer: pick(h, /dealer|wholesale/), elec: pick(h, /electrician|contractor/), min: pick(h, /min|reorder/), qty: pick(h, /opening|stock|qty|quantity/), cost: pick(h, /cost|landed|purchase/), cat: pick(h, /categ|type|group/), bc: pick(h, /barcode|code/) };
-    for (const r of rows.slice(hi + 1)) { const name = String(r[c.name] ?? '').trim(); if (!name) continue; out.push({ name, hsn: c.hsn >= 0 ? String(r[c.hsn] ?? '') : '', gst: c.gst >= 0 ? num(r[c.gst]) : 18, unit: c.unit >= 0 ? String(r[c.unit] || 'pcs') : 'pcs', mrp: c.mrp >= 0 ? num(r[c.mrp]) : 0, rate: { retail: c.retail >= 0 ? num(r[c.retail]) : 0, dealer: c.dealer >= 0 ? num(r[c.dealer]) : 0, electrician: c.elec >= 0 ? num(r[c.elec]) : 0 }, min: c.min >= 0 ? num(r[c.min]) : 0, opening: c.qty >= 0 ? num(r[c.qty]) : 0, cost: c.cost >= 0 ? num(r[c.cost]) : 0, cat: c.cat >= 0 ? String(r[c.cat] ?? '') : '', barcode: c.bc >= 0 ? String(r[c.bc] ?? '') : '' }); }
+    for (const r of rows.slice(hi + 1)) { const name = String(r[c.name] ?? '').trim(); if (!name) continue; const uf = c.unit >= 0 ? unitFix(r[c.unit]) : null; out.push({ name, hsn: c.hsn >= 0 ? String(r[c.hsn] ?? '') : '', gst: c.gst >= 0 ? num(r[c.gst]) : 18, unit: uf ? uf.unit : c.unit >= 0 ? String(r[c.unit] || 'pcs') : 'pcs', mrp: c.mrp >= 0 ? num(r[c.mrp]) : 0, rate: { retail: c.retail >= 0 ? num(r[c.retail]) : 0, dealer: c.dealer >= 0 ? num(r[c.dealer]) : 0, electrician: c.elec >= 0 ? num(r[c.elec]) : 0 }, min: c.min >= 0 ? num(r[c.min]) : 0, opening: c.qty >= 0 && num(r[c.qty]) ? num(r[c.qty]) : uf ? uf.qty : 0, cost: c.cost >= 0 ? num(r[c.cost]) : 0, cat: c.cat >= 0 ? String(r[c.cat] ?? '') : '', barcode: c.bc >= 0 ? String(r[c.bc] ?? '') : '' }); }
   } else {
     const c = { name: pick(h, /name|party|customer|shop|பெயர்/), mobile: pick(h, /mobile|phone|contact/), gstin: pick(h, /gst/), type: pick(h, /type|category/), area: pick(h, /area|route|city|place/), address: pick(h, /address/), limit: pick(h, /limit/), days: pick(h, /days|credit period/), opening: pick(h, /opening|balance|due|outstanding/) };
     for (const r of rows.slice(hi + 1)) { const name = String(r[c.name] ?? '').trim(); if (!name) continue; const t = String(c.type >= 0 ? r[c.type] : '').toLowerCase(); const gst = c.gstin >= 0 ? String(r[c.gstin] ?? '').toUpperCase().trim() : '';
