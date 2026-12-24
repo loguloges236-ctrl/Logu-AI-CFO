@@ -699,17 +699,35 @@ async function importFile(file, what) {
 const ticked = (cls) => [...document.querySelectorAll('input.' + cls)].filter((c) => c.checked).map((c) => +c.dataset.k);
 const tickCount = (cls) => document.querySelectorAll('.' + cls + '-n').forEach((e) => { e.textContent = ticked(cls).length; });
 const tickBar = (cls) => `<div style="display:flex;gap:6px;margin:6px 0"><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = true; }); tickCount(cls); })}>☑️ எல்லாம் tick</button><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = false; }); tickCount(cls); })}>⬜ எல்லாம் எடு</button><span class="small muted" style="align-self:center">✔ <b class="${cls}-n">0</b></span></div>`;
-document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'ivck', 'dpck']) if (c.classList.contains(k)) tickCount(k); });
+document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck']) if (c.classList.contains(k)) tickCount(k); });
 function importPreview(rows, what) {
-  const list = B.importRows(rows, what); const have = new Set(D()[what].map((x) => x.name.toLowerCase())); const fresh = list.filter((x) => !have.has(x.name.toLowerCase()));
+  const list = B.importRows(rows, what);
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
-  sheet('📥 Import', `<p>${list.length} ${what === 'item' ? 'items' : 'customers'} கிடைச்சது • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length} (மாத்தாது)</p><p class="small muted">பார்த்து சரியானதை மட்டும் ✔ tick பண்ணுங்க. Tick பண்ணினது மட்டும் தான் சேரும்.</p>${tickBar('imck')}
-  <div class="card">${fresh.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="imck" data-k="${k}"><span class="grow">${esc(x.name)}${x.cat ? ` <span class="muted">• ${esc(x.cat)}</span>` : ''}</span><span>${what === 'item' ? `₹${f(x.rate.retail || x.mrp)}${x.opening ? ' • stock ' + f(x.opening) : ''}` : `${esc(x.mobile)}${x.opening ? ' • ₹' + f(x.opening) : ''}`}</span></label>`).join('')}</div>
-  <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('imck'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); const now = new Set(D()[what].map((x) => normName(x.name))); const objs = pick.map((k) => fresh[k]).filter((x) => { const n = normName(x.name); if (now.has(n)) return false; now.add(n); return true; }).map((x) => { const { cost, ...rest } = x; return { ...rest, id: St.newId(), _cost: cost }; });
-    if (!objs.length) throw new Error('இவை எல்லாம் ஏற்கனவே இருக்கு');
-    await St.saveMany(what, objs.map(({ _cost, ...o }) => (prices() ? o : { ...o, rate: undefined, mrp: undefined })));
-    if (what === 'item' && money()) { const cs = objs.filter((o) => o._cost > 0).map((o) => ({ id: 'cost-' + o.id, item: o.id, cost: o._cost, date: B.today(), how: 'import' })); if (cs.length) await St.saveMany('itemcost', cs); }
-    closeSheet(); toast(`✅ ${objs.length} சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை சேர் (<span class="imck-n">0</span>)</button>`);
+  const byName = new Map(D()[what].map((x) => [normName(x.name), x])); const fresh = list.filter((x) => !byName.has(normName(x.name)));
+  // items already in the app: show what the file would change (landed cost, retail rate, GST) — only ticked ones change
+  const cs = costs(); const ups = what !== 'item' ? [] : list.map((x) => { const it = byName.get(normName(x.name)); if (!it) return null; const ch = [];
+    if (money() && x.cost > 0 && Math.abs(x.cost - (cs[it.id] || 0)) >= 0.01) ch.push({ k: 'cost', from: cs[it.id] || 0, to: x.cost, lab: 'Landed' });
+    if (prices() && x.rate?.retail > 0 && Number(x.rate.retail) !== Number(it.rate?.retail || 0)) ch.push({ k: 'retail', from: Number(it.rate?.retail || 0), to: Number(x.rate.retail), lab: 'Retail' });
+    if (x.gst >= 0 && x.gst !== '' && Number(x.gst) !== Number(it.gst)) ch.push({ k: 'gst', from: Number(it.gst), to: Number(x.gst), lab: 'GST %' });
+    return ch.length ? { it, ch } : null; }).filter(Boolean);
+  const same = list.length - fresh.length - ups.length;
+  sheet('📥 Import', `<p>${list.length} ${what === 'item' ? 'items' : 'customers'} கிடைச்சது • புதுசு <b>${fresh.length}</b>${what === 'item' ? ` • மாற்றம் <b>${ups.length}</b> • மாற்றம் இல்லாதது ${same}` : ` • ஏற்கனவே இருக்கிறது ${list.length - fresh.length} (மாத்தாது)`}</p><p class="small muted">பார்த்து சரியானதை மட்டும் ✔ tick பண்ணுங்க. Tick பண்ணினது மட்டும் தான் சேரும் / மாறும்.</p>
+  ${ups.length ? `<h3>🔄 ஏற்கனவே இருக்கிற items — மாற்றம் (${ups.length})</h3>${tickBar('imup')}<div class="card">${ups.map((u, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="imup" data-k="${k}"><span class="grow"><b>${esc(u.it.name)}</b><div class="muted">${u.ch.map((c) => `${c.lab} ${c.k === 'gst' ? c.from : '₹' + f2(c.from)} → <b style="color:var(--fg)">${c.k === 'gst' ? c.to : '₹' + f2(c.to)}</b>`).join(' • ')}</div></span></label>`).join('')}</div>` : ''}
+  ${fresh.length ? `<h3>➕ புது ${what === 'item' ? 'items' : 'customers'} (${fresh.length})</h3>${tickBar('imck')}<div class="card">${fresh.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="imck" data-k="${k}"><span class="grow">${esc(x.name)}${x.cat ? ` <span class="muted">• ${esc(x.cat)}</span>` : ''}</span><span>${what === 'item' ? `₹${f(x.rate.retail || x.mrp)}${x.cost ? ' • landed ₹' + f2(x.cost) : ''}${x.opening ? ' • stock ' + f(x.opening) : ''}` : `${esc(x.mobile)}${x.opening ? ' • ₹' + f(x.opening) : ''}`}</span></label>`).join('')}</div>` : ''}
+  <button style="width:100%;margin-top:8px" ${act(async () => {
+    const pick = ticked('imck'); const upk = ticked('imup'); if (!pick.length && !upk.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க');
+    const now = new Set(D()[what].map((x) => normName(x.name)));
+    const objs = pick.map((k) => fresh[k]).filter((x) => { const n = normName(x.name); if (now.has(n)) return false; now.add(n); return true; }).map((x) => { const { cost, ...rest } = x; return { ...rest, id: St.newId(), _cost: cost }; });
+    if (objs.length) {
+      await St.saveMany(what, objs.map(({ _cost, ...o }) => (prices() ? o : { ...o, rate: undefined, mrp: undefined })));
+      if (what === 'item' && money()) { const c2 = objs.filter((o) => o._cost > 0).map((o) => ({ id: 'cost-' + o.id, item: o.id, cost: o._cost, date: B.today(), how: 'import' })); if (c2.length) await St.saveMany('itemcost', c2); }
+    }
+    let n = 0;
+    for (const k of upk) { const u = ups[k]; const cur = itemOf(u.it.id) || u.it; const c = u.ch.find((x) => x.k === 'cost'); const r = u.ch.find((x) => x.k === 'retail'); const g = u.ch.find((x) => x.k === 'gst');
+      if (c) { const old = D().itemcost.find((x) => x.item === cur.id); await St.save('itemcost', { ...(old || { id: 'cost-' + cur.id, item: cur.id }), cost: c.to, date: B.today(), how: 'import' }); }
+      if (r || g) await St.save('item', { ...cur, ...(r ? { rate: { ...(cur.rate || {}), retail: r.to } } : {}), ...(g ? { gst: g.to } : {}) });
+      if (++n % 10 === 0) toast(`🔄 ${n}/${upk.length}…`); }
+    closeSheet(); toast(`✅ ${objs.length} புது • ${n} மாற்றம்`); render(); })}>✅ Tick பண்ணினதை சேர் / மாத்து</button>`);
 }
 // ---------- PDF / Excel reading (on this phone only — the file never goes to the server) ----------
 const isPdf = (file) => /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
