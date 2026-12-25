@@ -398,6 +398,14 @@ function customerView(id) {
   ${dues.length ? `<h3>கட்டாத bills</h3><div class="card">${Object.entries(ag).map(([k, v]) => `<span class="pill ${k === '90+' && v ? 'bad' : k === '61-90' && v ? 'warn' : ''}">${k}: ₹${f(v)}</span> `).join('')}${dues.map((d) => `<div class="row small" ${act(() => showBill(d.id))}><span class="grow">${esc(d.no)} • ${d.date} (${B.ageDays(d.date)} நாள்)</span><b>₹${f(d.due)}</b></div>`).join('')}</div>` : ''}
   <h3>Ledger</h3><div class="card"><table><tr><th>தேதி</th><th>விவரம்</th><th>Dr</th><th>Cr</th><th>மீதி</th></tr>${led.map((r) => `<tr ${r.ref ? act(() => (D().bill.some((b) => b.id === r.ref) ? showBill(r.ref) : showReceipt(r.ref))) : ''}><td>${r.date}</td><td>${esc(r.what)}</td><td>${r.dr ? f(r.dr) : ''}</td><td>${r.cr ? f(r.cr) : ''}</td><td>${f(r.bal)}</td></tr>`).join('')}</table></div>`;
 }
+// a party can go only when nothing points to it (bills, payments, purchases) — otherwise the ledger would break
+async function delParty(kind, x) {
+  const used = kind === 'customer' ? D().bill.filter((b) => b.cust === x.id).length + D().payment.filter((p) => p.cust === x.id).length : D().purchase.filter((p) => p.supplier === x.id).length + D().suppay.filter((p) => p.supplier === x.id).length;
+  if (used) throw new Error(`${x.name}-க்கு ${used} bill / payment இருக்கு — முதல்ல அவற்றை delete பண்ணுங்க, அப்புறம் தான் party-ஐ நீக்க முடியும்`);
+  if (!confirm(`${x.name} — delete பண்ணவா?`)) return;
+  const r = await St.remove(kind, x.id); closeSheet(); toast(r.approval ? '✋ Admin approval-க்கு அனுப்பியாச்சு' : '🗑️ Delete ஆச்சு');
+  if (kind === 'customer' && location.hash.startsWith('#party/')) location.hash = '#party'; else render();
+}
 function customerSheet(c, after) {
   sheet(c ? '✏️ ' + c.name : '➕ புது Customer', form([{ k: 'name', label: 'கடை / பெயர்', val: c?.name, req: true, full: true }, { k: 'mobile', label: 'Mobile', val: c?.mobile, type: 'tel' }, { k: 'type', label: 'வகை', type: 'select', opts: Object.entries(B.CUST_TYPES), val: c?.type || 'dealer' },
     { k: 'gstin', label: 'GSTIN', val: c?.gstin }, { k: 'state_code', label: 'State code (TN = 33)', val: c?.state_code || '33' }, { k: 'area', label: 'Area / route', val: c?.area }, { k: 'address', label: 'Address', val: c?.address, full: true },
@@ -406,7 +414,7 @@ function customerSheet(c, after) {
     const obj = { ...(c || {}), id, name: d.name.trim(), mobile: d.mobile, type: d.type, gstin, state_code: gstin ? gstin.slice(0, 2) : d.state_code, area: d.area, address: d.address, limit: Number(d.limit) || 0, days: Number(d.days) || 0 };
     if (!c) obj.opening = Number(d.opening) || 0;
     await saveRec('customer', obj); closeSheet(); if (after) after(obj); else render();
-  }));
+  }) + (c && can('customer') ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => delParty('customer', c))}>🗑️ இந்த customer-ஐ delete பண்ணு</button>` : ''));
 }
 
 // ---------- PURCHASE with landed cost (admin / accountant) ----------
@@ -633,7 +641,7 @@ function supplierView(x) {
   const rows = [...D().purchase.filter((p) => p.supplier === x.id).map((p) => ({ date: p.date, what: `Purchase ${p.bill_no || ''}`, dr: 0, cr: p.total, paid: p.paid })), ...D().suppay.filter((p) => p.supplier === x.id).map((p) => ({ date: p.date, what: `Payment (${p.mode})`, dr: p.amount, cr: 0 }))].sort((a, b) => a.date.localeCompare(b.date));
   sheet(`🏭 ${x.name}`, `<div class="stat"><div class="l">கொடுக்க வேண்டியது</div><div class="v ${bal > 0 ? 'neg' : 'pos'}">₹${f(bal)}</div></div>
   <table style="margin-top:8px"><tr><th>தேதி</th><th>விவரம்</th><th>Bill</th><th>கொடுத்தது</th></tr>${rows.map((r) => `<tr><td>${r.date}</td><td>${esc(r.what)}</td><td>${r.cr ? f(r.cr) : ''}</td><td>${r.dr ? f(r.dr) : r.paid ? f(r.paid) : ''}</td></tr>`).join('')}</table>
-  <h3>💸 Supplier-க்கு payment</h3>${form([{ k: 'amount', label: 'தொகை ₹', type: 'number', req: true, val: bal > 0 ? bal : '' }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['upi', 'bank', 'cash', 'cheque'] }, { k: 'date', label: 'தேதி', type: 'date' }, { k: 'ref', label: 'UTR / cheque no' }], async (d) => { await saveRec('suppay', { supplier: x.id, sup_name: x.name, amount: Number(d.amount), mode: d.mode, date: d.date, ref: d.ref }); supplierView(x); })}`);
+  <h3>💸 Supplier-க்கு payment</h3>${form([{ k: 'amount', label: 'தொகை ₹', type: 'number', req: true, val: bal > 0 ? bal : '' }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['upi', 'bank', 'cash', 'cheque'] }, { k: 'date', label: 'தேதி', type: 'date' }, { k: 'ref', label: 'UTR / cheque no' }], async (d) => { await saveRec('suppay', { supplier: x.id, sup_name: x.name, amount: Number(d.amount), mode: d.mode, date: d.date, ref: d.ref }); supplierView(x); })}${can('supplier') ? `<button class="sec" style="width:100%;margin-top:10px" ${act(() => delParty('supplier', x))}>🗑️ இந்த supplier-ஐ delete பண்ணு</button>` : ''}`);
 }
 // ---------- cash & bank ----------
 function cashSheet() {
