@@ -18,10 +18,11 @@ export const KINDS = {
   staffpay: { cls: 'fin', label: 'Salary / advance' },
   finsetting: { cls: 'fin', label: 'Private settings' },
   catalog: { cls: 'ops', label: 'Catalog' },
+  hist: { cls: 'fin', label: 'பழைய கணக்கு' },
 };
 export const ROLES = {
   admin: { label: 'Admin', ta: 'Main Admin', write: Object.keys(KINDS), fin: true, counters: true },
-  accountant: { label: 'Accountant', ta: 'கணக்கு', write: ['item', 'customer', 'supplier', 'bill', 'payment', 'stockmove', 'itemcost', 'purchase', 'expense', 'suppay', 'transfer', 'cashclose', 'staffpay'], fin: true, counters: true },
+  accountant: { label: 'Accountant', ta: 'கணக்கு', write: ['hist', 'item', 'customer', 'supplier', 'bill', 'payment', 'stockmove', 'itemcost', 'purchase', 'expense', 'suppay', 'transfer', 'cashclose', 'staffpay'], fin: true, counters: true },
   billing: { label: 'Billing / Sales', ta: 'Bill போடுறவர்', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
   stock: { label: 'Stock keeper', ta: 'Stock பார்ப்பவர்', write: ['item', 'stockmove', 'stockcount'], fin: false, counters: false },
   sales: { label: 'Sales rep / Delivery', ta: 'Field / Delivery', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
@@ -32,7 +33,7 @@ export const canRead = (roles, cls) => cls === 'ops' || roles.some((r) => ROLES[
 export const seesMoney = (roles) => roles.some((r) => ROLES[r]?.fin);              // cost, profit, purchase rates
 export const seesPrices = (roles) => roles.some((r) => r !== 'stock');               // selling rates (stock keeper sees qty only)
 // saved money records changed or removed by staff wait for the admin
-const LOCKED = ['bill', 'payment', 'purchase', 'expense', 'stockmove', 'stockcount', 'itemcost', 'suppay', 'transfer', 'cashclose', 'staffpay'];
+const LOCKED = ['hist', 'bill', 'payment', 'purchase', 'expense', 'stockmove', 'stockcount', 'itemcost', 'suppay', 'transfer', 'cashclose', 'staffpay'];
 export function needsApproval(roles, kind, action) {
   if (isAdmin(roles)) return false;
   if (LOCKED.includes(kind)) return true;

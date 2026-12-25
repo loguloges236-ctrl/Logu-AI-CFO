@@ -289,3 +289,35 @@ export function importRows(rows, what) {
   }
   return out;
 }
+
+// ---------- business history: old hand-written books (hist) + everything entered in the app, month by month ----------
+export const HIST_TYPES = { sale: 'Sales', purchase: 'Purchase (stock வாங்கினது)', expense: 'செலவு', gst: 'GST கட்டினது', capital: 'முதலீடு (நான் போட்ட பணம்)' };
+export const HIST_CATS = ['License / registration', 'Auditor', 'Marketing / app', 'Transport', 'Rent', 'Salary', 'Electricity', 'Phone / internet', 'Travel', 'Tea / food', 'Bank charges', 'Other'];
+export function history(db) {
+  const M = {}; const cat = {}; const party = {}; let first = '';
+  const at = (d) => { const m = String(d || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(m)) return null; if (!first || m < first) first = m; return (M[m] = M[m] || { sale: 0, purchase: 0, expense: 0, gst: 0, capital: 0 }); };
+  const addC = (c, v) => { cat[c] = (cat[c] || 0) + v; };
+  for (const h of db.hist || []) { const r = at(h.date); const v = Number(h.amount) || 0; if (!r || !HIST_TYPES[h.type]) continue; r[h.type] += v;
+    if (h.type === 'expense') addC(h.cat || 'Other', v); if (h.type === 'sale' && h.party) party[h.party] = (party[h.party] || 0) + v; }
+  for (const b of db.bill) { const s = BILL_TYPES[b.type]?.ledger || 0; if (!s) continue; const r = at(b.date); if (!r) continue; const v = s * (Number(b.total) || 0); r.sale += v; const n = b.cust || b.cust_name || 'Cash'; party[n] = (party[n] || 0) + v; }
+  for (const p of db.purchase) { const r = at(p.date); if (r) r.purchase += Number(p.total) || 0; }
+  for (const x of db.expense) { const r = at(x.date); if (r) { r.expense += Number(x.amount) || 0; addC(x.cat || 'other', Number(x.amount) || 0); } }
+  for (const x of db.staffpay || []) { const r = at(x.date); if (r) { r.expense += Number(x.amount) || 0; addC('Salary', Number(x.amount) || 0); } }
+  const months = Object.keys(M).sort(); const tot = { sale: 0, purchase: 0, expense: 0, gst: 0, capital: 0 };
+  for (const m of months) { const r = M[m]; r.profit = r.sale - r.purchase - r.expense - r.gst; for (const k in tot) tot[k] += r[k]; }
+  tot.profit = tot.sale - tot.purchase - tot.expense - tot.gst;
+  return { first, months, M, tot, cats: Object.entries(cat).sort((a, b) => b[1] - a[1]), parties: Object.entries(party).sort((a, b) => b[1] - a[1]) };
+}
+// Excel rows (Date, Type, Category, Party, Amount, Note) → hist entries
+export function histRows(rows) {
+  if (!rows.length) return [];
+  const h = rows[0].map((x) => String(x ?? '').toLowerCase().trim()); const pick = (re) => h.findIndex((x) => re.test(x));
+  const c = { date: pick(/date|தேதி/), type: pick(/type|வகை|kind/), cat: pick(/categ|head|purpose/), party: pick(/party|customer|supplier|name|பெயர்/), amount: pick(/amount|total|தொகை|rs|₹/), note: pick(/note|detail|desc|particular/) };
+  if (c.date < 0 || c.amount < 0) return [];
+  const tmap = (t) => { t = String(t || '').toLowerCase(); return /sale|விற்|sold/.test(t) ? 'sale' : /purch|stock|வாங்/.test(t) ? 'purchase' : /gst|tax/.test(t) ? 'gst' : /capital|invest|முதல/.test(t) ? 'capital' : 'expense'; };
+  const day = (v) => { if (v instanceof Date) return v.toISOString().slice(0, 10); if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(v || '').trim(); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; return ''; };
+  const out = [];
+  for (const r of rows.slice(1)) { const amount = Number(String(r[c.amount] ?? '').replace(/[₹,\s]/g, '')); const date = day(r[c.date]); if (!date || !(amount > 0)) continue;
+    out.push({ date, type: c.type >= 0 ? tmap(r[c.type]) : 'expense', cat: c.cat >= 0 ? String(r[c.cat] ?? '').trim() : '', party: c.party >= 0 ? String(r[c.party] ?? '').trim() : '', amount, note: c.note >= 0 ? String(r[c.note] ?? '').trim() : '' }); }
+  return out;
+}

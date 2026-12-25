@@ -89,7 +89,7 @@ function showRequest(st, reset) {
 // ---------- app shell ----------
 const TABS = () => [['home', '🏠', 'முகப்பு'], ...(can('bill') ? [['bill', '🧾', 'Bill']] : []), ['stock', '📦', 'Stock'], ...(can('customer') || money() ? [['party', '👥', 'Party']] : []), ['more', '☰', 'More']];
 function start() {
-  TAB = (location.hash || '#home').slice(1).split('/')[0]; if (!TABS().some(([k]) => k === TAB) && !['users', 'approvals', 'att'].includes(TAB)) TAB = 'home';
+  TAB = (location.hash || '#home').slice(1).split('/')[0]; if (!TABS().some(([k]) => k === TAB) && !['users', 'approvals', 'att', 'hist'].includes(TAB)) TAB = 'home';
   $('#app').innerHTML = `<header><img src="/logo.png" alt=""><h1>${esc(setting().business || 'LORAV')} <span class="pill">${esc(R().map((r) => ROLES[r]?.label).join(', '))}</span></h1><span id="net" class="small"></span><button ${act(async () => { await St.sync(); render(); toast('Updated'); })}>↻</button></header>
   <main id="main"></main><button id="chatbtn">💬</button>
   <div id="chat"><header><h1>Lorav Chat</h1><button ${act(() => $('#chat').classList.remove('on'))}>மூடு</button></header><div class="msgs" id="msgs"><div class="m bot">வணக்கம் ${esc(me().name)} 🙏 "help" type பண்ணுங்க.</div></div><form id="chatf"><button type="button" class="sec" ${act(chatFile)} title="PDF / Excel">📎</button><input id="chatin" placeholder='"Abinaya 9W bulb 50 bill"' autocomplete="off"><button>➤</button></form></div>
@@ -107,7 +107,7 @@ function render() {
   if (!St.S.me) return;
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === TAB));
   const n = $('#net'); if (n) n.textContent = St.S.online ? '' : '📴 offline' + (St.S.outbox.length ? ` (${St.S.outbox.length})` : '');
-  const v = { home, bill: billPage, stock: stockPage, party: partyPage, more: morePage, users: usersPage, approvals: approvalsPage, att: attPage }[TAB] || home;
+  const v = { home, bill: billPage, stock: stockPage, party: partyPage, more: morePage, users: usersPage, approvals: approvalsPage, att: attPage, hist: histPage }[TAB] || home;
   $('#main').innerHTML = v();
   if (TAB === 'home') loadAdminBox();
   clearTimeout(window.__sum); window.__sum = setTimeout(scheduleSummary, 4000);
@@ -463,6 +463,56 @@ document.addEventListener('change', (e) => {
   if (el.id === 'palloc') { PUR.alloc = el.value; purchaseSheet(); } if (el.id === 'pitc') { PUR.itc = el.value === '1'; purchaseSheet(); }
 });
 
+// ---------- 📈 Business history: from the first day (old books) till today ----------
+let HISTM = '';
+const monTa = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+function histPage() {
+  const H = B.history(D()); const t = H.tot; const max = Math.max(1, ...H.months.map((m) => Math.max(H.M[m].sale, H.M[m].purchase + H.M[m].expense + H.M[m].gst)));
+  const bar = (v, c) => `<div style="height:8px;border-radius:4px;background:${c};width:${Math.max(1, Math.round((v / max) * 100))}%"></div>`;
+  return `<a href="#more" class="small">← More</a><h2>📈 Business வரலாறு</h2>
+  <div class="muted small">${H.first ? `${monTa(H.first)} முதல் இன்னைக்கு வரை` : 'இன்னும் entry இல்லை'} • பழைய கணக்கு + app-ல போட்டது எல்லாம் சேர்த்து</div>
+  <div class="grid2" style="margin:10px 0">
+    <div class="stat"><div class="l">மொத்த Sales</div><div class="v pos">₹${f(t.sale)}</div></div>
+    <div class="stat"><div class="l">லாபம் / நஷ்டம்</div><div class="v ${t.profit >= 0 ? 'pos' : 'neg'}">₹${f(t.profit)}</div></div>
+    <div class="stat"><div class="l">Purchase (stock)</div><div class="v">₹${f(t.purchase)}</div></div>
+    <div class="stat"><div class="l">செலவு</div><div class="v neg">₹${f(t.expense)}</div></div>
+    <div class="stat"><div class="l">GST கட்டினது</div><div class="v">₹${f(t.gst)}</div></div>
+    <div class="stat"><div class="l">நான் போட்ட முதலீடு</div><div class="v">₹${f(t.capital)}</div></div>
+  </div>
+  <div class="muted small">லாபம் = Sales − Purchase − செலவு − GST (கையில வந்த / போன பணக் கணக்கு). கையில இருக்குற stock-ஓட மதிப்பு இதுல சேரல.</div>
+  <div class="grid2" style="margin:10px 0"><button ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button></div>
+  <button class="sec" style="width:100%" ${act(histList)}>📋 எல்லா பழைய entries (${(D().hist || []).length})</button>
+  <h3>மாசம் மாசமா</h3><div class="card">${H.months.slice().reverse().map((m) => { const r = H.M[m]; const out = r.purchase + r.expense + r.gst; return `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="row small"><b class="grow">${monTa(m)}</b><span class="${r.profit >= 0 ? 'pos' : 'neg'}">₹${f(r.profit)}</span></div>
+    <div class="small muted">Sales ₹${f(r.sale)}</div>${bar(r.sale, '#22c55e')}<div class="small muted" style="margin-top:2px">போனது ₹${f(out)} (stock ₹${f(r.purchase)} • செலவு ₹${f(r.expense)} • GST ₹${f(r.gst)})</div>${bar(out, '#ef4444')}</div>`; }).join('') || '<div class="muted">➕ பழைய entry அல்லது 📥 Excel import வெச்சு ஆரம்பிங்க</div>'}</div>
+  ${H.cats.length ? `<h3>எந்த செலவு அதிகம்</h3><div class="card">${H.cats.slice(0, 12).map(([c, v]) => `<div class="row small"><span class="grow">${esc(c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.expense ? Math.round((v / t.expense) * 100) : 0}%</span></div>`).join('')}</div>` : ''}
+  ${H.parties.length ? `<h3>அதிகம் வாங்குற customers</h3><div class="card">${H.parties.slice(0, 10).map(([c, v]) => `<div class="row small"><span class="grow">${esc(custOf(c)?.name || c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.sale ? Math.round((v / t.sale) * 100) : 0}%</span></div>`).join('')}</div>` : ''}`;
+}
+function histSheet(h) {
+  sheet(h ? '✏️ பழைய entry' : '➕ பழைய entry', form([
+    { k: 'date', label: 'தேதி', type: 'date', val: h?.date || '', req: true }, { k: 'type', label: 'என்ன', type: 'select', opts: Object.entries(B.HIST_TYPES), val: h?.type || 'expense' },
+    { k: 'amount', label: 'தொகை ₹', type: 'number', val: h?.amount, req: true }, { k: 'cat', label: 'செலவு வகை (செலவுக்கு மட்டும்)', type: 'select', opts: [['', '—'], ...B.HIST_CATS], val: h?.cat || '' },
+    { k: 'party', label: 'யார் (customer / supplier / கடை)', val: h?.party }, { k: 'note', label: 'Note', val: h?.note, full: true }], async (d) => {
+    await saveRec('hist', { ...(h || {}), date: d.date, type: d.type, amount: Number(d.amount), cat: d.type === 'expense' ? d.cat || 'Other' : '', party: (d.party || '').trim(), note: d.note || '' });
+    if (h) histList(); else histSheet(null); render();
+  }) + (h ? `<button class="sec" style="width:100%;margin-top:8px" ${act(async () => { await delRec('hist', h.id); histList(); })}>🗑️ Delete</button>` : '<div class="muted small" style="margin-top:6px">Save பண்ணினதும் அடுத்த entry-க்கு இந்த form காலியா திறக்கும்.</div>'));
+}
+function histList() {
+  const all = [...(D().hist || [])].sort((a, b) => String(b.date).localeCompare(String(a.date))); const ms = [...new Set(all.map((x) => x.date.slice(0, 7)))]; HISTM = ms.includes(HISTM) ? HISTM : ms[0] || '';
+  const list = all.filter((x) => x.date.startsWith(HISTM)); const tot = (t) => list.filter((x) => x.type === t).reduce((a, x) => a + Number(x.amount), 0);
+  sheet('📋 பழைய entries', `<select id="histm" style="width:100%">${ms.map((m) => `<option value="${m}" ${m === HISTM ? 'selected' : ''}>${monTa(m)}</option>`).join('')}</select>
+  <div class="muted small" style="margin:6px 0">Sales ₹${f(tot('sale'))} • Purchase ₹${f(tot('purchase'))} • செலவு ₹${f(tot('expense'))} • GST ₹${f(tot('gst'))}</div>
+  ${list.map((x) => `<div class="row small" ${act(() => histSheet(x))}><span class="grow">${x.date.slice(8)} • ${esc(B.HIST_TYPES[x.type] || x.type)}${x.cat ? ' • ' + esc(x.cat) : ''}${x.party ? ' • ' + esc(x.party) : ''}<div class="muted">${esc(x.note || '')}</div></span><b class="${x.type === 'sale' || x.type === 'capital' ? 'pos' : 'neg'}">₹${f(x.amount)}</b></div>`).join('') || '<div class="muted">entry இல்லை</div>'}`);
+  const sel = document.getElementById('histm'); if (sel) sel.onchange = () => { HISTM = sel.value; histList(); };
+}
+async function histImport(file) {
+  const rows = await sheetRows(file, (r) => B.histRows(r).length); const list = B.histRows(rows);
+  if (!list.length) throw new Error('Date, Amount column கண்டுபிடிக்க முடியல — முதல் வரியில Date / Type / Category / Party / Amount / Note heading வேணும்');
+  const key = (x) => [x.date, x.type, x.amount, (x.party || '').toLowerCase(), (x.note || '').toLowerCase()].join('|'); const have = new Set((D().hist || []).map(key)); const fresh = list.filter((x) => !have.has(key(x)));
+  sheet('📥 பழைய கணக்கு import', `<p>${list.length} entries • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length}</p><p class="small muted">பார்த்து சரியானதை மட்டும் ✔ tick பண்ணுங்க.</p>${tickBar('hick')}
+  <div class="card">${fresh.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="hick" data-k="${k}"><span class="grow">${x.date} • ${esc(B.HIST_TYPES[x.type])}${x.cat ? ' • ' + esc(x.cat) : ''}${x.party ? ' • ' + esc(x.party) : ''}<div class="muted">${esc(x.note)}</div></span><b>₹${f(x.amount)}</b></label>`).join('')}</div>
+  <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('hick'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); await St.saveMany('hist', pick.map((k) => ({ ...fresh[k], id: St.newId() }))); closeSheet(); toast(`✅ ${pick.length} சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை சேர் (<span class="hick-n">0</span>)</button>`);
+}
+
 // ---------- items whose stock count went into the Unit box ----------
 const unitBad = () => D().item.filter((i) => B.unitFix(i.unit));
 function unitFixSheet() {
@@ -587,7 +637,7 @@ async function attExcel(mon) {
 // ---------- MORE ----------
 function morePage() {
   const s = setting(); const adm = isAdmin(R());
-  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${adm || R().includes('accountant') ? `<a class="tile" href="#att"><b>🕘</b>Attendance</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
+  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${adm || R().includes('accountant') ? `<a class="tile" href="#att"><b>🕘</b>Attendance</a>` : ''}${money() ? `<a class="tile" href="#hist"><b>📈</b>Business வரலாறு</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
   ${adm ? `<h2>🏢 Business விவரம் (bill-ல வரும்)</h2><div class="card">${form([{ k: 'business', label: 'Business பெயர்', val: s.business, full: true }, { k: 'gstin', label: 'GSTIN', val: s.gstin }, { k: 'state_code', label: 'State code', val: s.state_code || '33' }, { k: 'address', label: 'Address', val: s.address, full: true }, { k: 'phone', label: 'Phone', val: s.phone }, { k: 'email', label: 'Email', val: s.email },
     { k: 'bank_name', label: 'Bank', val: s.bank_name }, { k: 'bank_ac', label: 'A/c no', val: s.bank_ac }, { k: 'bank_ifsc', label: 'IFSC', val: s.bank_ifsc }, { k: 'upi', label: 'UPI ID (QR-க்கு)', val: s.upi }, { k: 'prefix', label: 'Bill prefix', val: s.prefix || 'LRV' },
     { k: 'terms', label: 'Bill கீழ வர்ற வரி', val: s.terms, full: true }, { k: 'summary_hour', label: 'Daily summary நேரம் (மணி 0-23, India)', type: 'number', val: s.summary_hour ?? 21 }], async (d) => { await saveRec('setting', { ...s, ...d, id: 'main' }); await St.api('/settings', { method: 'POST', body: { business: d.business } }).catch(() => {}); render(); })}</div>` : ''}
@@ -707,7 +757,7 @@ async function importFile(file, what) {
 const ticked = (cls) => [...document.querySelectorAll('input.' + cls)].filter((c) => c.checked).map((c) => +c.dataset.k);
 const tickCount = (cls) => document.querySelectorAll('.' + cls + '-n').forEach((e) => { e.textContent = ticked(cls).length; });
 const tickBar = (cls) => `<div style="display:flex;gap:6px;margin:6px 0"><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = true; }); tickCount(cls); })}>☑️ எல்லாம் tick</button><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = false; }); tickCount(cls); })}>⬜ எல்லாம் எடு</button><span class="small muted" style="align-self:center">✔ <b class="${cls}-n">0</b></span></div>`;
-document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck']) if (c.classList.contains(k)) tickCount(k); });
+document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck', 'hick']) if (c.classList.contains(k)) tickCount(k); });
 function importPreview(rows, what) {
   const list = B.importRows(rows, what);
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
