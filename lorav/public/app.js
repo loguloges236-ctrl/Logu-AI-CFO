@@ -490,7 +490,9 @@ document.addEventListener('change', (e) => {
 let HISTM = '';
 const monTa = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 function histPage() {
-  const H = B.history(D()); const t = H.tot; const max = Math.max(1, ...H.months.map((m) => Math.max(H.M[m].sale, H.M[m].purchase + H.M[m].expense + H.M[m].gst)));
+  const H = B.history(D()); const t = H.tot;
+  // the owner's own money = everything that went out minus what came in (unless he entered more as capital himself)
+  const own = Math.max(t.capital, t.purchase + t.expense + t.gst - t.sale); const sv = B.dashboard(D(), costs(), { fin: true, mode: mode() }).stock_value || 0; const real = t.profit + sv; const max = Math.max(1, ...H.months.map((m) => Math.max(H.M[m].sale, H.M[m].purchase + H.M[m].expense + H.M[m].gst)));
   const bar = (v, c) => `<div style="height:8px;border-radius:4px;background:${c};width:${Math.max(1, Math.round((v / max) * 100))}%"></div>`;
   return `<a href="#more" class="small">← More</a><h2>📈 Business வரலாறு</h2>
   <div class="muted small">${H.first ? `${monTa(H.first)} முதல் இன்னைக்கு வரை` : 'இன்னும் entry இல்லை'} • பழைய கணக்கு + app-ல போட்டது எல்லாம் சேர்த்து</div>
@@ -500,9 +502,11 @@ function histPage() {
     <div class="stat"><div class="l">Purchase (stock)</div><div class="v">₹${f(t.purchase)}</div></div>
     <div class="stat"><div class="l">செலவு</div><div class="v neg">₹${f(t.expense)}</div></div>
     <div class="stat"><div class="l">GST கட்டினது</div><div class="v">₹${f(t.gst)}</div></div>
-    <div class="stat"><div class="l">நான் போட்ட முதலீடு</div><div class="v">₹${f(t.capital)}</div></div>
+    <div class="stat"><div class="l">நான் கையில இருந்து போட்டது</div><div class="v">₹${f(own)}</div>${t.capital < own ? '<div class="small muted">போனது − வந்தது (தானா கணக்கு)</div>' : ''}</div>
   </div>
-  <div class="muted small">லாபம் = Sales − Purchase − செலவு − GST (கையில வந்த / போன பணக் கணக்கு). கையில இருக்குற stock-ஓட மதிப்பு இதுல சேரல.</div>
+  <div class="card"><div class="row small"><span class="grow">கையில இருக்குற stock (landed விலை)</span><b>₹${f(sv)}</b></div>
+    <div class="row"><span class="grow">Stock-ஐயும் சேர்த்தா</span><b class="${real >= 0 ? 'pos' : 'neg'}">${real >= 0 ? 'லாபம்' : 'நஷ்டம்'} ₹${f(Math.abs(real))}</b></div></div>
+  <div class="muted small">லாபம் = Sales − Purchase − செலவு − GST. Purchase, செலவு எல்லாம் உங்க பணம் தான் — வந்த sales பணம் போக மீதியை நீங்க கையில இருந்து போட்டீங்க, அது தான் "நான் கையில இருந்து போட்டது". தனியா entry போட வேண்டாம்.</div>
   ${histDupBanner()}<div class="grid2" style="margin:10px 0"><button ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button></div>
   <button class="sec" style="width:100%" ${act(histList)}>📋 எல்லா பழைய entries (${(D().hist || []).length})</button>
   <h3>மாசம் மாசமா</h3><div class="card">${H.months.slice().reverse().map((m) => { const r = H.M[m]; const out = r.purchase + r.expense + r.gst; return `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="row small"><b class="grow">${monTa(m)}</b><span class="${r.profit >= 0 ? 'pos' : 'neg'}">₹${f(r.profit)}</span></div>
