@@ -407,7 +407,28 @@ function countSheet() {
 const partyRows = () => { const bal = B.customerBalances(D()); const q = (Q.party || '').toLowerCase(); return D().customer.filter((c) => !q || [c.name, c.mobile, c.area, c.gstin].some((x) => String(x || '').toLowerCase().includes(q))).sort((a, b) => (bal[b.id] || 0) - (bal[a.id] || 0)).map((c) => `<a class="row" style="color:inherit;text-decoration:none" href="#party/${c.id}"><div class="grow"><div class="t">${esc(c.name)}</div><div class="muted small">${esc(B.CUST_TYPES[c.type] || '')} ${esc(c.mobile || '')} ${esc(c.area || '')}</div></div><b class="${(bal[c.id] || 0) > 0 ? 'neg' : ''}">₹${f(bal[c.id] || 0)}</b></a>`).join('') || '<div class="muted">இல்லை</div>'; };
 function partyPage() {
   const id = location.hash.split('/')[1]; if (id) return customerView(id);
-  return `${can('customer') ? `<div class="grid2" style="margin-bottom:10px"><button ${act(() => customerSheet(null))}>➕ புது Customer</button><button class="sec" ${act(() => importPick('customer'))}>📥 Excel / PDF import</button></div>` : ''}<input id="partyq" type="search" placeholder="🔍 பெயர் / mobile / area" value="${esc(Q.party || '')}" style="margin-bottom:8px"><div class="card" id="partylist">${partyRows()}</div>`;
+  return `${can('customer') ? `<div class="grid2" style="margin-bottom:10px"><button ${act(() => customerSheet(null))}>➕ புது Customer</button><button class="sec" ${act(() => importPick('customer'))}>📥 Excel / PDF import</button></div>` : ''}${isAdmin(R()) && custDupGroups().length ? `<div class="alert yellow" ${act(custMergeSheet)} style="margin-bottom:8px">👯 ${custDupGroups().length} customer ஒரே பெயர்ல ரெண்டு தடவை இருக்கு — பாக்கி பிரிஞ்சு தெரியுது. <b>👉 ஒன்னா சேர்</b></div>` : ''}<input id="partyq" type="search" placeholder="🔍 பெயர் / mobile / area" value="${esc(Q.party || '')}" style="margin-bottom:8px"><div class="card" id="partylist">${partyRows()}</div>`;
+}
+// the same shop added twice (e.g. once as Dealer, once as Wholesale): merge into one — bills, payments and opening move to the one kept
+function custDupGroups() {
+  const cs = D().customer; const used = new Set(); const out = [];
+  for (const c of cs) { if (used.has(c.id)) continue; const g = cs.filter((x) => !used.has(x.id) && (x.id === c.id || B.sameName(x.name, c.name))); if (g.length > 1) { g.forEach((x) => used.add(x.id)); out.push(g); } }
+  return out;
+}
+function custMergeSheet() {
+  const gs = custDupGroups(); if (!gs.length) { closeSheet(); toast('✅ Duplicate customer இல்லை'); render(); return; }
+  const bal = B.customerBalances(D()); const cnt = (id) => D().bill.filter((b) => b.cust === id).length + D().payment.filter((p) => p.cust === id).length;
+  sheet('👯 ஒரே customer ரெண்டு தடவை', `<p class="small muted">ஒவ்வொரு group-லயும் வெச்சுக்க வேண்டியதை ◉ தேர்ந்தெடுங்க. ✔ tick பண்ணின group மட்டும் ஒன்னா சேரும் — மத்தவங்களோட bills, payments, opening எல்லாம் அதுக்கு போகும், அப்புறம் அந்த copy நீங்கும்.</p>${tickBar('cmck')}
+  ${gs.map((g, k) => `<div class="card"><label class="row small" style="gap:8px"><input type="checkbox" class="cmck" data-k="${k}"><b class="grow">ஒன்னா சேர் (${g.length})</b></label>${g.map((c, i) => `<label class="row small" style="gap:8px"><input type="radio" name="keep${k}" value="${c.id}" ${i === 0 ? 'checked' : ''}><span class="grow">${esc(c.name)} <span class="muted">• ${esc(B.CUST_TYPES?.[c.type] || c.type || '')} • ${cnt(c.id)} entry${c.mobile ? ' • ' + esc(c.mobile) : ''}</span></span><b>₹${f(bal[c.id] || 0)}</b></label>`).join('')}</div>`).join('')}
+  <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('cmck'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); let n = 0;
+    for (const k of pick) { const g = gs[k]; const keepId = document.querySelector(`input[name=keep${k}]:checked`)?.value || g[0].id; const keep = g.find((c) => c.id === keepId); const others = g.filter((c) => c.id !== keepId);
+      for (const o of others) {
+        for (const b of D().bill.filter((x) => x.cust === o.id)) await St.save('bill', { ...b, cust: keep.id });
+        for (const p of D().payment.filter((x) => x.cust === o.id)) await St.save('payment', { ...p, cust: keep.id });
+      }
+      const merged = { ...keep, opening: g.reduce((a, c) => a + (Number(c.opening) || 0), 0), mobile: keep.mobile || others.find((o) => o.mobile)?.mobile || '', gstin: keep.gstin || others.find((o) => o.gstin)?.gstin || '' };
+      await St.save('customer', merged); await St.removeMany('customer', others.map((o) => o.id)); n++; }
+    closeSheet(); toast(`✅ ${n} group ஒன்னா சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை ஒன்னா சேர் (<span class="cmck-n">0</span>)</button>`);
 }
 function customerView(id) {
   const c = custOf(id); if (!c) return '<div class="muted">இல்லை</div>';
@@ -508,11 +529,24 @@ function histPage() {
     <div class="row"><span class="grow">Stock-ஐயும் சேர்த்தா</span><b class="${real >= 0 ? 'pos' : 'neg'}">${real >= 0 ? 'லாபம்' : 'நஷ்டம்'} ₹${f(Math.abs(real))}</b></div></div>
   <div class="muted small">லாபம் = Sales − Purchase − செலவு − GST. Purchase, செலவு எல்லாம் உங்க பணம் தான் — வந்த sales பணம் போக மீதியை நீங்க கையில இருந்து போட்டீங்க, அது தான் "நான் கையில இருந்து போட்டது". தனியா entry போட வேண்டாம்.</div>
   ${histDupBanner()}${histPartyBanner()}<div class="grid2" style="margin:10px 0"><button ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button></div>
-  <button class="sec" style="width:100%" ${act(histList)}>📋 எல்லா பழைய entries (${(D().hist || []).length})</button>
+  <button class="sec" style="width:100%" ${act(histList)}>📋 எல்லா பழைய entries (${(D().hist || []).length})</button><button class="sec" style="width:100%;margin-top:8px" ${act(auditExcel)}>⬇️ சரிபார்க்க எல்லா கணக்கும் Excel</button>
   <h3>மாசம் மாசமா</h3><div class="card">${H.months.slice().reverse().map((m) => { const r = H.M[m]; const out = r.purchase + r.expense + r.gst; return `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="row small"><b class="grow">${monTa(m)}</b><span class="${r.profit >= 0 ? 'pos' : 'neg'}">₹${f(r.profit)}</span></div>
     <div class="small muted">Sales ₹${f(r.sale)}</div>${bar(r.sale, '#22c55e')}<div class="small muted" style="margin-top:2px">போனது ₹${f(out)} (stock ₹${f(r.purchase)} • செலவு ₹${f(r.expense)} • GST ₹${f(r.gst)})</div>${bar(out, '#ef4444')}</div>`; }).join('') || '<div class="muted">➕ பழைய entry அல்லது 📥 Excel import வெச்சு ஆரம்பிங்க</div>'}</div>
   ${H.cats.length ? `<h3>எந்த செலவு அதிகம்</h3><div class="card">${H.cats.slice(0, 12).map(([c, v]) => `<div class="row small"><span class="grow">${esc(c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.expense ? Math.round((v / t.expense) * 100) : 0}%</span></div>`).join('')}</div>` : ''}
   ${H.parties.length ? `<h3>அதிகம் வாங்குற customers</h3><div class="card">${H.parties.slice(0, 10).map(([c, v]) => `<div class="row small"><span class="grow">${esc(custOf(c)?.name || c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.sale ? Math.round((v / t.sale) * 100) : 0}%</span></div>`).join('')}</div>` : ''}`;
+}
+// one Excel with everything entered (old books + app bills, payments, purchases, expenses) and each party's balance — to check against the books
+async function auditExcel() {
+  await loadScript('/vendor/xlsx.full.min.js'); const X = window.XLSX; const db = D(); const cn = (id) => custOf(id)?.name || ''; const sn = (id) => db.supplier.find((x) => x.id === id)?.name || '';
+  const hist = [['Date', 'Type', 'Category', 'Party', 'Amount', 'Note']].concat([...(db.hist || [])].sort((a, b) => String(a.date).localeCompare(String(b.date))).map((h) => [h.date, B.HIST_TYPES[h.type] || h.type, h.cat || '', h.party || '', Number(h.amount), h.note || '']));
+  const bills = [['Date', 'Bill no', 'Type', 'Customer', 'Total', 'Paid now', 'Note']].concat(db.bill.map((b) => [b.date, b.no || '', B.BILL_TYPES[b.type]?.ta || b.type, cn(b.cust) || b.cust_name || '', Number(b.total) || 0, Number(b.paid) || 0, b.note || '']));
+  const pays = [['Date', 'Receipt no', 'Customer', 'Amount', 'Mode', 'Note']].concat(db.payment.filter((p) => p.dir !== 'out').map((p) => [p.date, p.no || '', cn(p.cust), Number(p.amount) || 0, p.mode || '', p.note || '']));
+  const purs = [['Date', 'Bill no', 'Supplier', 'Total', 'Paid']].concat(db.purchase.map((p) => [p.date, p.bill_no || '', sn(p.supplier) || p.sup_name || '', Number(p.total) || 0, Number(p.paid) || 0]));
+  const exps = [['Date', 'Category', 'Amount', 'Mode', 'Note']].concat(db.expense.map((x) => [x.date, x.cat || '', Number(x.amount) || 0, x.mode || '', x.note || '']));
+  const cb = B.customerBalances(db); const sb = B.supplierBalances(db);
+  const bal = [['Party', 'Customer / Supplier', 'Type', 'பாக்கி ₹']].concat(db.customer.map((c) => [c.name, 'Customer', c.type || '', Math.round((cb[c.id] || 0) * 100) / 100]), db.supplier.map((x) => [x.name, 'Supplier', '', Math.round((sb[x.id] || 0) * 100) / 100]));
+  const wb = X.utils.book_new(); for (const [n, a] of [['பாக்கி', bal], ['பழைய கணக்கு', hist], ['App bills', bills], ['App receipts', pays], ['Purchase', purs], ['Expense', exps]]) X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(a), n);
+  X.writeFile(wb, `Lorav-check-${B.today()}.xlsx`);
 }
 // 👥 names in the old books that are not yet a customer / supplier in the app — the owner ticks which to add
 function histNewParties() {
@@ -826,7 +860,7 @@ async function importFile(file, what) {
 const ticked = (cls) => [...document.querySelectorAll('input.' + cls)].filter((c) => c.checked).map((c) => +c.dataset.k);
 const tickCount = (cls) => document.querySelectorAll('.' + cls + '-n').forEach((e) => { e.textContent = ticked(cls).length; });
 const tickBar = (cls) => `<div style="display:flex;gap:6px;margin:6px 0"><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = true; }); tickCount(cls); })}>☑️ எல்லாம் tick</button><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = false; }); tickCount(cls); })}>⬜ எல்லாம் எடு</button><span class="small muted" style="align-self:center">✔ <b class="${cls}-n">0</b></span></div>`;
-document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck', 'hick', 'hdck', 'hpck']) if (c.classList.contains(k)) tickCount(k); });
+document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck', 'hick', 'hdck', 'hpck', 'cmck']) if (c.classList.contains(k)) tickCount(k); });
 function importPreview(rows, what) {
   const list = B.importRows(rows, what);
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
