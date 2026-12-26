@@ -1,6 +1,6 @@
 // Lorav data layer: keys, login, encrypted sync. Business data is decrypted only on this device.
 import * as Z from './zk.js';
-import { KINDS, ROLES, canRead } from './roles.js';
+import { KINDS, ROLES, canReadKind, clsOf, keyName } from './roles.js';
 import { fy } from './biz.js';
 
 const te = new TextEncoder();
@@ -115,12 +115,12 @@ async function idbPut(store, pairs) { const db = await idb(); return new Promise
 async function idbClear() { try { const db = await idb(); await new Promise((res) => { const tx = db.transaction(['rows', 'kv'], 'readwrite'); tx.objectStore('rows').clear(); tx.objectStore('kv').clear(); tx.oncomplete = res; tx.onerror = res; }); } catch { /* ignore */ } }
 
 async function decryptRow(row) {
-  const key = S.keys[row.cls]; if (!key || !row.blob) return null;
-  try { return { ...(await Z.openJson(key, row.blob)), id: row.id, _ver: row.ver, _by: row.by, _upd: row.upd }; } catch { return null; }
+  const key = S.keys[keyName(row.cls)]; if (!key || !row.blob) return null;
+  try { return { ...(await Z.openJson(key, row.blob)), id: row.id, _cls: row.cls, _ver: row.ver, _by: row.by, _upd: row.upd }; } catch { return null; }
 }
 async function applyRows(rows) {
   for (const row of rows) {
-    if (!KINDS[row.kind] || !canRead(S.me.roles, row.cls)) continue;
+    if (!KINDS[row.kind] || !canReadKind(S.me.roles, row.kind, row.cls)) continue;
     const list = S.db[row.kind]; const i = list.findIndex((x) => x.id === row.id);
     if (row.del) { if (i >= 0) list.splice(i, 1); continue; }
     const obj = await decryptRow(row); if (!obj) continue;
@@ -154,20 +154,30 @@ export async function sync() {
 
 // ---------- save / delete (staff changes to money records go to the admin) ----------
 export async function save(kind, obj) {
-  const { cls } = KINDS[kind]; const key = S.keys[cls]; if (!key) throw new Error('இதுக்கு உங்களுக்கு access இல்லை');
+  const cls = clsOf(kind, obj); const key = S.keys[keyName(cls)]; if (!key) throw new Error('இதுக்கு உங்களுக்கு access இல்லை');
   const id = obj.id || newId(); const cur = S.db[kind].find((x) => x.id === id);
   const clean = Object.fromEntries(Object.entries(obj).filter(([k]) => !k.startsWith('_') && k !== 'id'));
   if (!cur) clean.created_by = S.me.name; clean.updated_by = S.me.name;
-  const rec = { id, kind, ver: cur ? cur._ver : 0, blob: await Z.sealJson(key, clean) };
-  return pushRecs([rec], [{ kind, id, obj: { ...clean, id, _ver: rec.ver, _by: S.me.id, _local: true } }]);
+  const rec = { id, kind, cls, ver: cur ? cur._ver : 0, blob: await Z.sealJson(key, clean) };
+  return pushRecs([rec], [{ kind, id, obj: { ...clean, id, _cls: cls, _ver: rec.ver, _by: S.me.id, _local: true } }]);
 }
 export async function saveMany(kind, objs) {
-  const { cls } = KINDS[kind]; const key = S.keys[cls]; if (!key) throw new Error('இதுக்கு உங்களுக்கு access இல்லை');
+  const key = S.keys[KINDS[kind].cls]; if (!key) throw new Error('இதுக்கு உங்களுக்கு access இல்லை');
   for (let i = 0; i < objs.length; i += 100) {
     const part = objs.slice(i, i + 100); const recs = []; const locals = [];
-    for (const o of part) { const id = o.id || newId(); const clean = Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_') && k !== 'id')); clean.created_by = S.me.name; recs.push({ id, kind, ver: 0, blob: await Z.sealJson(key, clean) }); locals.push({ kind, id, obj: { ...clean, id, _ver: 0 } }); }
+    for (const o of part) { const id = o.id || newId(); const clean = Object.fromEntries(Object.entries(o).filter(([k]) => !k.startsWith('_') && k !== 'id')); clean.created_by = S.me.name; const cls = clsOf(kind, o); recs.push({ id, kind, cls, ver: 0, blob: await Z.sealJson(key, clean) }); locals.push({ kind, id, obj: { ...clean, id, _cls: cls, _ver: 0 } }); }
     await pushRecs(recs, locals);
   }
+}
+// once, on the admin's phone: open the old-book bills / receipts to the accountant (contents unchanged)
+export async function shareOldParty() {
+  const list = S.db.hist.filter((h) => h._ver && h._cls !== 'party' && clsOf('hist', h) === 'party'); const key = S.keys.fin; if (!list.length || !key) return 0;
+  for (let i = 0; i < list.length; i += 100) {
+    const recs = []; const locals = [];
+    for (const h of list.slice(i, i + 100)) { const clean = Object.fromEntries(Object.entries(h).filter(([k]) => !k.startsWith('_') && k !== 'id')); recs.push({ id: h.id, kind: 'hist', cls: 'party', ver: h._ver, blob: await Z.sealJson(key, clean) }); locals.push({ kind: 'hist', id: h.id, obj: { ...clean, id: h.id, _cls: 'party', _ver: h._ver } }); }
+    await pushRecs(recs, locals); if (!S.online) break;
+  }
+  return list.length;
 }
 export async function remove(kind, id) {
   const cur = S.db[kind].find((x) => x.id === id); if (!cur) return { ok: true };
@@ -213,7 +223,7 @@ export const rejectUser = (u) => api('/users/reject', { method: 'POST', body: { 
 export async function setRoles(u, roles) { await api('/users/update', { method: 'POST', body: { id: u.id, roles, grant: await makeGrant(u.pub_jwk, roles) } }); }
 export const blockUser = (u) => api('/users/update', { method: 'POST', body: { id: u.id, status: 'blocked' } });
 export const listApprovals = () => api('/approvals');
-export async function openApproval(a) { if (!a.blob) return null; const key = S.keys[a.cls]; try { return await Z.openJson(key, a.blob); } catch { return null; } }
+export async function openApproval(a) { if (!a.blob) return null; const key = S.keys[keyName(a.cls)]; try { return await Z.openJson(key, a.blob); } catch { return null; } }
 export async function decide(id, ok) { await api('/approvals/decide', { method: 'POST', body: { id, ok } }); await sync(); }
 
 // ---------- encrypted notifications to the admin(s) ----------

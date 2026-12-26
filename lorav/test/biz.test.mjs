@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from '../public/lib/biz.js';
-import { canWrite, canRead, needsApproval } from '../public/lib/roles.js';
+import { canWrite, canRead, canReadKind, clsOf, needsApproval } from '../public/lib/roles.js';
 
 test('GST bill totals, intra vs inter state', () => {
   const lines = [{ qty: 10, rate: 100, gst: 18 }, { qty: 2, rate: 50, gst: 12, disc: 10 }];
@@ -128,4 +128,23 @@ test('old-book bills and receipts move the party balance, not the profit', () =>
     hist: [{ id: 1, type: 'sale', party: 'Jeyam Electricals', amount: 25000, date: '2025-03-18' }, { id: 2, type: 'receipt', party: 'jeyam electrical', amount: 20000, date: '2025-04-01' }, { id: 3, type: 'purchase', party: 'Calyx', amount: 9500, date: '2026-12-12' }, { id: 4, type: 'paid', party: 'Calyx', amount: 3000, date: '2026-12-12' }] };
   assert.equal(B.customerBalances(db).c1, 5000); assert.equal(B.supplierBalances(db).s1, 6500); assert.equal(B.ledger(db, 'c1').at(-1).bal, 5000);
   assert.equal(B.history(db).tot.sale, 25000); assert.deepEqual(B.histRows([['Date', 'Type', 'Party', 'Amount'], ['01/04/2025', 'Receipt', 'Jeyam', '200']])[0].type, 'receipt');
+});
+
+test('received money counts payments and old receipts, not returns / less', () => {
+  const r = B.received({ payment: [{ date: '2026-12-01', amount: 200 }, { date: '2026-12-02', amount: 50, dir: 'out' }], hist: [{ type: 'receipt', date: '2026-11-05', amount: 1000, note: 'Receipt 7' }, { type: 'receipt', date: '2026-11-06', amount: 300, note: 'Bill 9: less கழிச்சு வாங்கினது' },
+    { type: 'receipt', date: '2026-11-07', amount: 400, note: 'Material return' }, { type: 'receipt', date: '2026-11-08', amount: 10, note: 'Less' }, { type: 'receipt', date: '2026-11-08', amount: 70, note: 'சரிக்கட்டல்: x' }, { type: 'sale', date: '2026-11-08', amount: 999 }] });
+  assert.equal(r.total, 1500); assert.equal(r.other, 480); assert.equal(r.M['2026-11'], 1300); assert.equal(r.M['2026-12'], 200);
+});
+test('business history is only for the admin and the co-admin; the accountant gets party bills / receipts', () => {
+  assert.ok(canReadKind(['admin'], 'hist', 'fin')); assert.ok(canReadKind(['coadmin'], 'hist', 'fin'));
+  for (const r of ['accountant', 'billing', 'stock', 'sales']) assert.ok(!canReadKind([r], 'hist', 'fin'));
+  for (const r of ['billing', 'stock', 'sales']) { assert.ok(!canReadKind([r], 'hist', 'party')); assert.ok(!canWrite([r], 'hist')); }
+  assert.ok(canReadKind(['accountant'], 'hist', 'party')); assert.equal(clsOf('hist', { type: 'receipt' }), 'party'); assert.equal(clsOf('hist', { type: 'expense' }), 'fin'); assert.equal(clsOf('bill', { type: 'sale' }), 'ops');
+  assert.ok(!needsApproval(['accountant'], 'payment', 'edit')); assert.ok(!needsApproval(['accountant'], 'hist', 'edit')); assert.ok(needsApproval(['accountant'], 'payment', 'delete')); assert.ok(needsApproval(['accountant'], 'bill', 'edit')); assert.ok(needsApproval(['billing'], 'payment', 'edit'));
+});
+test('party check finds money entered twice and more received than billed', () => {
+  const db = { customer: [{ id: 'c1', name: 'Test Shop' }, { id: 'c2', name: 'Other Shop' }], bill: [], payment: [{ id: 'p1', cust: 'c1', date: '2026-05-10', amount: 500, mode: 'cash' }], hist: [{ id: 'h1', type: 'sale', party: 'Test Shop', date: '2026-05-01', amount: 900 }, { id: 'h2', type: 'receipt', party: 'Test Shop', date: '2026-05-08', amount: 500 }, { id: 'h3', type: 'sale', party: 'Other Shop', date: '2026-05-01', amount: 100 }] };
+  const p = B.partyProblems(db); assert.deepEqual(p.c1.map((x) => x.k), ['dup', 'over']); assert.equal(p.c1[1].amount, 100); assert.ok(!p.c2);
+  assert.equal(B.samePay(db, 'c1', 500, '2026-05-11').length, 2); assert.equal(B.samePay(db, 'c1', 500, '2026-07-12').length, 0);
+  db.hist[1].nodup = true; db.payment[0].nodup = true; assert.deepEqual(B.partyProblems(db).c1.map((x) => x.k), ['over']);
 });

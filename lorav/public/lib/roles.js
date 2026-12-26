@@ -33,12 +33,21 @@ export const isAdmin = (roles) => roles.includes('admin');
 export const isCoAdmin = (roles) => !roles.includes('admin') && roles.includes('coadmin');
 export const canWrite = (roles, kind) => roles.some((r) => ROLES[r]?.write.includes(kind));
 export const canRead = (roles, cls) => cls === 'ops' || roles.some((r) => ROLES[r]?.fin);
+// the business history (all old books, profit / loss) is only for the owner and the co-admin
+export const seesHistory = (roles) => roles.includes('admin') || roles.includes('coadmin');
+// old-book bills / receipts of a customer or supplier are class 'party' (same key as 'fin'): the accountant needs them to check balances.
+// Everything else in the old books (expenses, GST, own money) stays 'fin' = owner and co-admin only.
+export const PARTY_TYPES = ['sale', 'receipt', 'purchase', 'paid'];
+export const clsOf = (kind, obj) => (kind === 'hist' && PARTY_TYPES.includes(obj?.type) ? 'party' : KINDS[kind].cls);
+export const keyName = (cls) => (cls === 'party' ? 'fin' : cls);
+export const canReadKind = (roles, kind, cls) => canRead(roles, cls) && (kind !== 'hist' || cls === 'party' || seesHistory(roles));
 export const seesMoney = (roles) => roles.some((r) => ROLES[r]?.fin);              // cost, profit, purchase rates
 export const seesPrices = (roles) => roles.some((r) => r !== 'stock');               // selling rates (stock keeper sees qty only)
 // saved money records changed or removed by staff wait for the admin
 const LOCKED = ['hist', 'bill', 'payment', 'purchase', 'expense', 'stockmove', 'stockcount', 'itemcost', 'suppay', 'transfer', 'cashclose', 'staffpay'];
 export function needsApproval(roles, kind, action) {
   if (isAdmin(roles)) return false;
+  if (roles.includes('accountant') && !isCoAdmin(roles) && action === 'edit' && ['payment', 'hist'].includes(kind)) return false; // the accountant corrects party money; every change is logged and the admin is told
   if (isCoAdmin(roles) || LOCKED.includes(kind)) return true;
   return action === 'delete';
 }

@@ -82,8 +82,8 @@ svg.spark{width:100%;height:60px}
 /* home: month chart */
 :root{--in:#3987e5;--out:#d95926}
 .bizleg{display:flex;flex-wrap:wrap;gap:4px 14px;margin:14px 0 8px;color:var(--mut)}.bizleg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
-.bizch{display:flex;gap:2px;border-bottom:0;margin:0 -4px}
-.bizch .bizm{flex:1;min-width:0;background:transparent;color:var(--mut);border:0;border-radius:10px;padding:6px 0;font-size:10px;font-weight:400}
+.bizch{display:flex;gap:2px;margin:0 -4px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}.bizch::-webkit-scrollbar{display:none}
+.bizch .bizm{flex:1 0 calc((100% - 22px)/12);min-width:26px;line-height:1.3;display:flex;flex-direction:column;justify-content:flex-start;background:transparent;color:var(--mut);border:0;border-radius:10px;padding:6px 0;font-size:10px;font-weight:400}
 .bizch .bizm.on{background:var(--card2);color:var(--tx);font-weight:700}
 .bizb{display:flex;gap:2px;height:122px;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--line);margin-bottom:4px}
 .bizb i{display:block;width:36%;max-width:12px;border-radius:4px 4px 0 0}

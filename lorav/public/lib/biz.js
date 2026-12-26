@@ -103,6 +103,14 @@ export function customerBalances(db) {
   for (const { id, h } of histOf(db, 'customer')) bal[id] = (bal[id] || 0) + (h.type === 'sale' ? 1 : -1) * (Number(h.amount) || 0); // old books: bills − receipts
   return bal;
 }
+// money that really came in (app payments + old receipts), month by month; goods returned / less / corrections lower a party's balance but are not money
+const NOTMONEY = /சரிக்கட்டல்|material return|^\s*less\b|-ல less \d/i;
+export function received(db) {
+  const M = {}; let total = 0, other = 0; const add = (d, v) => { total += v; const m = String(d || '').slice(0, 7); M[m] = (M[m] || 0) + v; };
+  for (const p of db.payment || []) if (p.dir !== 'out') add(p.date, Number(p.amount) || 0);
+  for (const h of db.hist || []) if (h.type === 'receipt') { const v = Number(h.amount) || 0; if (NOTMONEY.test(h.note || '')) other += v; else add(h.date, v); }
+  return { total: r2(total), other: r2(other), M };
+}
 // old-book entries that belong to a customer / supplier in the app (matched by name)
 const HIST_SIDE = { customer: ['sale', 'receipt'], supplier: ['purchase', 'paid'] };
 export function histOf(db, kind, only) {
@@ -117,10 +125,27 @@ export function ledger(db, custId) {
   if (c && Number(c.opening)) rows.push({ date: '', what: 'Opening balance', dr: Number(c.opening), cr: 0 });
   for (const b of db.bill) { const s = BILL_TYPES[b.type]?.ledger || 0; if (s && b.cust === custId) rows.push({ date: b.date, what: `${BILL_TYPES[b.type].ta} ${b.no}`, dr: s > 0 ? b.total : 0, cr: s < 0 ? b.total : 0, ref: b.id }); }
   for (const p of db.payment) if (p.cust === custId && p.dir !== 'out') rows.push({ date: p.date, what: `Payment ${p.no || ''} (${p.mode || 'cash'})`, dr: 0, cr: Number(p.amount) || 0, ref: p.id });
-  for (const { h } of histOf(db, 'customer', custId)) rows.push({ date: h.date, what: `📋 பழைய ${h.type === 'sale' ? 'bill' : 'receipt'}${h.note ? ' • ' + h.note : ''}`, dr: h.type === 'sale' ? Number(h.amount) : 0, cr: h.type === 'receipt' ? Number(h.amount) : 0 });
+  for (const { h } of histOf(db, 'customer', custId)) rows.push({ date: h.date, what: `📋 பழைய ${h.type === 'sale' ? 'bill' : 'receipt'}${h.note ? ' • ' + h.note : ''}`, dr: h.type === 'sale' ? Number(h.amount) : 0, cr: h.type === 'receipt' ? Number(h.amount) : 0, hist: h.id });
   rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   let run = 0; for (const r of rows) { run += r.dr - r.cr; r.bal = r2(run); }
   return rows;
+}
+// ---------- party check (accountant): money entered twice, more received than billed ----------
+const near = (a, b, n = 3) => Math.abs(Date.parse(a) - Date.parse(b)) <= n * 86400000;
+function credits(db) {
+  const m = {}; const add = (id, x) => (m[id] = m[id] || []).push(x);
+  for (const p of db.payment || []) if (p.cust && p.dir !== 'out') add(p.cust, { kind: 'payment', id: p.id, date: p.date, amount: Number(p.amount) || 0, what: `Payment ${p.no || ''} (${p.mode || 'cash'})`, nodup: p.nodup });
+  for (const { id, h } of histOf(db, 'customer')) if (h.type === 'receipt') add(id, { kind: 'hist', id: h.id, date: h.date, amount: Number(h.amount) || 0, what: `📋 பழைய receipt${h.note ? ' • ' + h.note : ''}`, nodup: h.nodup });
+  return m;
+}
+// money already entered for this customer with the same amount within 3 days of the date
+export const samePay = (db, cust, amount, date) => (credits(db)[cust] || []).filter((x) => Math.abs(x.amount - Number(amount)) < 1 && near(x.date, date));
+export function partyProblems(db) {
+  const out = {}; const bal = customerBalances(db);
+  for (const [id, l] of Object.entries(credits(db))) { const s = [...l].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    for (let i = 0; i < s.length; i++) for (let j = i + 1; j < s.length; j++) if (s[i].amount > 0 && Math.abs(s[i].amount - s[j].amount) < 1 && near(s[i].date, s[j].date) && !(s[i].nodup && s[j].nodup)) (out[id] = out[id] || []).push({ k: 'dup', a: s[i], b: s[j] }); }
+  for (const [id, v] of Object.entries(bal)) if (v < -1) (out[id] = out[id] || []).push({ k: 'over', amount: r2(-v) });
+  return out;
 }
 // how much of each bill is still unpaid (payments are applied to the bills they name, then oldest first)
 export function billDues(db, custId) {

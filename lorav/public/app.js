@@ -2,7 +2,7 @@
 import * as St from './lib/store.js';
 import * as Z from './lib/zk.js';
 import * as B from './lib/biz.js';
-import { ROLES, KINDS, canWrite, seesMoney, seesPrices, isAdmin, isCoAdmin } from './lib/roles.js';
+import { ROLES, KINDS, canWrite, seesMoney, seesPrices, isAdmin, isCoAdmin, seesHistory } from './lib/roles.js';
 import { reply as chatReply } from './lib/chat.js';
 import qrcode from './vendor/qrcode.mjs';
 import { pdfTable, parseInvoice, matchItem, reconcile, detectDoc, findItem, addAlias, aliasItem, normName } from './lib/pdfin.js';
@@ -40,7 +40,7 @@ document.addEventListener('submit', async (e) => {
 
 // ---------- helpers on the decrypted data ----------
 const D = () => St.S.db; const me = () => St.S.me; const R = () => me().roles;
-const money = () => seesMoney(R()); const prices = () => seesPrices(R());
+const money = () => seesMoney(R()); const boss = () => seesHistory(R()); const prices = () => seesPrices(R());
 const setting = () => D().setting.find((x) => x.id === 'main') || {};
 const costs = () => Object.fromEntries(D().itemcost.map((c) => [c.item, Number(c.cost) || 0]));
 const mode = () => 'markup'; // profit % = (sale − landed) ÷ landed, the way Lorav prices (landed × 0.25 = 25%)
@@ -96,7 +96,7 @@ function start() {
   <nav>${TABS().map(([k, i, l]) => `<a href="#${k}" data-tab="${k}"><b>${i}</b>${l}</a>`).join('')}</nav><div id="printarea"></div>`;
   $('#chatbtn').onclick = () => $('#chat').classList.add('on');
   $('#chatf').onsubmit = onChat;
-  render();
+  render(); if (isAdmin(R())) St.shareOldParty().catch(() => {});
   attStart();
   clearInterval(window.__sync); window.__sync = setInterval(async () => { if (document.visibilityState === 'visible' && St.S.me) { await St.sync().catch(() => {}); if (!$('#sheet') && !BILL) render(); } }, 60000);
 }
@@ -107,9 +107,9 @@ function render() {
   if (!St.S.me) return;
   document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === TAB));
   const n = $('#net'); if (n) n.textContent = St.S.online ? '' : '📴 offline' + (St.S.outbox.length ? ` (${St.S.outbox.length})` : '');
-  const v = { home, bill: billPage, stock: stockPage, party: partyPage, more: morePage, users: usersPage, approvals: approvalsPage, att: attPage, hist: histPage }[TAB] || home;
+  const v = { home, bill: billPage, stock: stockPage, party: partyPage, more: morePage, users: usersPage, approvals: approvalsPage, att: attPage, hist: boss() ? histPage : home }[TAB] || home;
   $('#main').innerHTML = v();
-  if (TAB === 'home') loadAdminBox();
+  if (TAB === 'home') { loadAdminBox(); const ch = document.querySelector('.bizch'); if (ch) ch.scrollLeft = BIZX ?? ch.scrollWidth; }
   clearTimeout(window.__sum); window.__sum = setTimeout(scheduleSummary, 4000);
 }
 
@@ -122,32 +122,40 @@ function home() {
   ${prices() ? `<div class="grid2"><div class="stat"><div class="l">இன்னைக்கு sale (${d.today_bills})</div><div class="v">₹${f(d.today_sales)}</div></div><div class="stat"><div class="l">இன்னைக்கு collection</div><div class="v pos">₹${f(d.today_coll)}</div></div>
   <div class="stat"><div class="l">இந்த மாசம் sale</div><div class="v">₹${f(d.month_sales)}</div></div><div class="stat"><div class="l">வர வேண்டியது</div><div class="v neg">₹${f(d.outstanding)}</div></div>
   ${money() ? `<div class="stat"><div class="l">இந்த மாசம் profit</div><div class="v pos">₹${f(d.month_profit)} <span class="small">${d.month_pct}%</span></div>${d.month_nocost ? `<div class="small muted">⚠️ landed cost இல்லாத ₹${f(d.month_nocost)} sale சேர்க்கல — Purchase போட்டா வரும்</div>` : ''}</div><div class="stat"><div class="l">Stock மதிப்பு (landed)</div><div class="v">₹${f(d.stock_value)}</div></div>` : ''}</div>` : ''}
+  ${boss() ? bizBox(d.stock_value, d.outstanding) : ''}
   ${d.low.length ? `<h2>⚠️ Low stock</h2><div class="card">${d.low.map((i) => `<div class="row"><span class="grow">${esc(i.name)}</span><b class="neg">${f(B.stockOf(D())[i.id] || 0)}</b><span class="muted small">min ${i.min}</span></div>`).join('')}</div>` : ''}
   ${prices() && d.top_due.length ? `<h2>💰 Collect பண்ணணும்</h2><div class="card">${d.top_due.map((x) => `<div class="row"><a class="grow" href="#party/${x.c.id}">${esc(x.c.name)}</a><b>₹${f(x.due)}</b></div>`).join('')}</div>` : ''}
-  ${prices() ? `<h2>சமீபத்திய bills</h2><div class="card">${recent.map(billRow).join('') || '<div class="muted">இன்னும் bill இல்லை</div>'}</div>` : ''}
-  ${money() ? bizBox(d.stock_value) : ''}`;
+  ${prices() ? `<h2>சமீபத்திய bills</h2><div class="card">${recent.map(billRow).join('') || '<div class="muted">இன்னும் bill இல்லை</div>'}</div>` : ''}`;
 }
 // 📈 home: how the business is doing — this month, last 12 months (tap a month), total profit / loss, ideas from the numbers
-let BIZM = '';
-function bizBox(stockValue) {
+let BIZM = ''; let BIZX = null;
+function bizBox(stockValue, due = 0) {
   const H = B.history(D()); if (!H.months.length) return '';
-  const now = B.today().slice(0, 7); const ms = []; for (let i = 11, d = new Date(now + '-01T00:00:00Z'); i >= 0; i--) ms.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
-  while (ms.length > 3 && !H.M[ms[0]]) ms.shift();
+  const now = B.today().slice(0, 7); const ms = []; for (let d = new Date((H.first < now ? H.first : now) + '-01T00:00:00Z'); ms.length < 240; d.setUTCMonth(d.getUTCMonth() + 1)) { const m = d.toISOString().slice(0, 7); if (m > now) break; ms.push(m); }
   const zero = { sale: 0, purchase: 0, expense: 0, gst: 0, profit: 0 }; const M = (m) => H.M[m] || zero; const out = (m) => M(m).purchase + M(m).expense + M(m).gst;
   if (!ms.includes(BIZM)) BIZM = now; const x = M(BIZM); const max = Math.max(1, ...ms.map((m) => Math.max(M(m).sale, out(m)))); const h = (v) => (v > 0 ? Math.max(3, Math.round((v / max) * 120)) : 0);
-  const mon = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }); const t = H.tot; const real = t.profit + (stockValue || 0); const pl = (v) => `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? 'லாபம்' : 'நஷ்டம்'} ₹${f(Math.abs(v))}</span>`;
-  const ideas = B.bizIdeas(D(), H, { stockValue });
+  const mon = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }) + (m.endsWith('-01') ? `<br>${m.slice(0, 4)}` : ''); const t = H.tot; const own = Math.max(t.capital, t.purchase + t.expense + t.gst - t.sale); const real = t.profit + (stockValue || 0); const pl = (v) => `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? 'லாபம்' : 'நஷ்டம்'} ₹${f(Math.abs(v))}</span>`;
+  const ideas = B.bizIdeas(D(), H, { stockValue }); const rc = B.received(D()); const share = rc.total + due > 0 ? Math.round((rc.total / (rc.total + due)) * 100) : 0;
   return `<h2>📈 Business எப்படி போகுது</h2><div class="card">
-    <div class="row small"><span class="grow">ஆரம்பத்துல இருந்து</span><b>${pl(t.profit)}</b></div>
+    <div class="grid2"><div class="stat"><div class="l">✅ வந்த பணம் (Received)</div><div class="v">₹${f(rc.total)}</div></div><a class="stat" href="#party" style="text-decoration:none;color:inherit"><div class="l">⏳ வர வேண்டியது (Balance)</div><div class="v">₹${f(due)}</div></a></div>
+    <div class="bar" style="margin:10px 0 4px" role="img" aria-label="${share}% வந்துடுச்சு"><i style="width:${share}%;background:var(--in)"></i></div>
+    <div class="small muted" style="margin-bottom:6px">${share}% வந்துடுச்சு • மொத்த Sales ₹${f(t.sale)}${rc.other ? ` • return / less ₹${f(rc.other)}` : ''}</div>
+    <div class="grid2"><div class="stat"><div class="l">Stock வாங்கினது</div><div class="v">₹${f(t.purchase)}</div></div><div class="stat"><div class="l">செலவு</div><div class="v">₹${f(t.expense)}</div></div>
+    <div class="stat"><div class="l">GST கட்டினது</div><div class="v">₹${f(t.gst)}</div></div><div class="stat"><div class="l">நான் கையில இருந்து போட்டது</div><div class="v">₹${f(own)}</div></div></div>
+    <div class="row small" style="margin-top:6px"><span class="grow">${monTa(H.first)} முதல் இன்னைக்கு வரை</span><b>${pl(t.profit)}</b></div>
     <div class="row small"><span class="grow">கையில இருக்குற stock (app கணக்கு)</span><b>₹${f(stockValue || 0)}</b></div>
     <div class="row"><span class="grow">Stock-ஐயும் சேர்த்தா</span><b>${pl(real)}</b></div>
-    <div class="bizleg small"><span><i style="background:var(--in)"></i>வந்தது (Sales)</span><span><i style="background:var(--out)"></i>போனது (stock + செலவு + GST)</span></div>
-    <div class="bizch" role="group" aria-label="மாசாமாசம் வந்தது, போனது">${ms.map((m) => `<button type="button" class="bizm ${m === BIZM ? 'on' : ''}" aria-pressed="${m === BIZM}" aria-label="${monTa(m)}: வந்தது ₹${f(M(m).sale)}, போனது ₹${f(out(m))}" title="${monTa(m)}: வந்தது ₹${f(M(m).sale)} • போனது ₹${f(out(m))}" ${act(() => { BIZM = m; const y = window.scrollY; render(); window.scrollTo(0, y); })}><span class="bizb"><i style="height:${h(M(m).sale)}px;background:var(--in)"></i><i style="height:${h(out(m))}px;background:var(--out)"></i></span><span>${mon(m)}</span></button>`).join('')}</div>
+    <div class="bizleg small"><span><i style="background:var(--in)"></i>Sales</span><span><i style="background:var(--out)"></i>போனது (stock + செலவு + GST)</span></div>
+    <div class="bizch" role="group" aria-label="மாசாமாசம் sales, போனது">${ms.map((m) => `<button type="button" class="bizm ${m === BIZM ? 'on' : ''}" aria-pressed="${m === BIZM}" aria-label="${monTa(m)}: Sales ₹${f(M(m).sale)}, போனது ₹${f(out(m))}" title="${monTa(m)}: Sales ₹${f(M(m).sale)} • போனது ₹${f(out(m))}" ${act(() => { BIZM = m; BIZX = document.querySelector('.bizch')?.scrollLeft ?? null; const y = window.scrollY; render(); window.scrollTo(0, y); })}><span class="bizb"><i style="height:${h(M(m).sale)}px;background:var(--in)"></i><i style="height:${h(out(m))}px;background:var(--out)"></i></span><span>${mon(m)}</span></button>`).join('')}</div>
     <h3>${monTa(BIZM)}${BIZM === now ? ' (இன்னைக்கு வரை)' : ''}</h3>
-    <div class="grid2"><div class="stat"><div class="l">வருமானம்</div><div class="v">₹${f(x.sale)}</div></div><div class="stat"><div class="l">செலவு + GST</div><div class="v">₹${f(x.expense + x.gst)}</div></div>
-    <div class="stat"><div class="l">Stock வாங்கினது</div><div class="v">₹${f(x.purchase)}</div></div><div class="stat"><div class="l">மீதி</div><div class="v ${x.profit >= 0 ? 'pos' : 'neg'}">${x.profit < 0 ? '−' : ''}₹${f(Math.abs(x.profit))}</div></div></div>
-    <a href="#hist" class="small" style="display:block;margin-top:10px">எல்லா மாசமும் பார்க்க →</a></div>
-  ${ideas.length ? `<h2>💡 என்ன பண்ணலாம்</h2><div class="card">${ideas.map((i) => `<div class="row small" style="align-items:flex-start"><span>${i.icon}</span><span class="grow">${esc(i.text)}</span></div>`).join('')}</div>` : ''}`;
+    <div class="grid2"><div class="stat"><div class="l">Sales</div><div class="v">₹${f(x.sale)}</div></div><div class="stat"><div class="l">✅ வந்த பணம்</div><div class="v">₹${f(rc.M[BIZM] || 0)}</div></div><div class="stat"><div class="l">செலவு + GST</div><div class="v">₹${f(x.expense + x.gst)}</div></div>
+    <div class="stat"><div class="l">Stock வாங்கினது</div><div class="v">₹${f(x.purchase)}</div></div><div class="stat" style="grid-column:1/-1"><div class="l">மீதி (Sales − செலவு − stock)</div><div class="v ${x.profit >= 0 ? 'pos' : 'neg'}">${x.profit < 0 ? '−' : ''}₹${f(Math.abs(x.profit))}</div></div></div>
+    ${ms.length > 12 ? '<div class="small muted" style="margin-top:8px">👈 Chart-ஐ தள்ளினா பழைய மாசங்களும் தெரியும்; மாசத்தை அழுத்துங்க.</div>' : ''}</div>
+  ${histDupBanner()}${histPartyBanner()}
+  ${ideas.length ? `<h2>💡 என்ன பண்ணலாம்</h2><div class="card">${ideas.map((i) => `<div class="row small" style="align-items:flex-start"><span>${i.icon}</span><span class="grow">${esc(i.text)}</span></div>`).join('')}</div>` : ''}
+  ${H.cats.length ? `<h2>💸 எந்த செலவு அதிகம்</h2><div class="card">${H.cats.slice(0, 8).map(([c, v]) => `<div class="row small"><span class="grow">${esc(c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.expense ? Math.round((v / t.expense) * 100) : 0}%</span></div>`).join('')}</div>` : ''}
+  ${H.parties.length ? `<h2>🏆 அதிகம் வாங்குற customers</h2><div class="card">${H.parties.slice(0, 8).map(([c, v]) => `<div class="row small"><span class="grow">${esc(custOf(c)?.name || c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.sale ? Math.round((v / t.sale) * 100) : 0}%</span></div>`).join('')}</div>` : ''}
+  <details class="card"><summary>⚙️ பழைய entry / Excel</summary><div class="grid2" style="margin-top:10px"><button class="sec" ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button><button class="sec" ${act(histList)}>📋 எல்லா entries (${(D().hist || []).length})</button><button class="sec" ${act(auditExcel)}>⬇️ சரிபார்க்க Excel</button></div></details>`;
 }
 async function loadAdminBox() {
   const box = $('#adminbox'); if (!box) return;
@@ -323,11 +331,12 @@ async function saveBillAny() { if (BILL?.editId) { const t = billCalc(); const o
 // ---------- payments / receipts ----------
 function paymentSheet(custId = '', billId = '') {
   const c = custOf(custId); const dues = c ? B.billDues(D(), c.id) : [];
-  sheet('💰 Payment வாங்கு', `${form([
+  sheet('💰 பணம் வந்துச்சு', `${c ? `<div class="card"><div class="row"><b class="grow">${esc(c.name)}</b><span class="small">இப்போ பாக்கி <b>₹${f(B.customerBalances(D())[c.id] || 0)}</b></span></div></div>` : ''}${form([
     { k: 'cust', label: 'Customer', type: 'select', opts: [['', '— தேர்ந்தெடுங்க —'], ...D().customer.map((x) => [x.id, x.name])], val: custId, full: true },
     { k: 'amount', label: 'தொகை ₹', type: 'number', req: true, val: billId ? dues.find((d) => d.id === billId)?.due || '' : '' }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['cash', 'upi', 'bank', 'cheque'] },
     { k: 'date', label: 'தேதி', type: 'date' }, { k: 'ref', label: 'Cheque / UTR no' }, { k: 'note', label: 'Note', full: true }], async (d) => {
     if (!d.cust) throw new Error('Customer தேர்ந்தெடுங்க'); const amt = Number(d.amount); if (!(amt > 0)) throw new Error('தொகை');
+    const same = B.samePay(D(), d.cust, amt, d.date); if (same.length && !confirm(`⚠️ இதே தொகை ஏற்கனவே இருக்கு:\n${same.map((x) => `${x.date} • ₹${f(x.amount)} • ${x.what}`).join('\n')}\n\nஇது வேற பணமா? வேற பணம்னா மட்டும் OK அழுத்துங்க.`)) return;
     const dl = B.billDues(D(), d.cust); let left = amt; const bills = [];
     if (billId) { const b = dl.find((x) => x.id === billId); if (b) { const u = Math.min(b.due, left); bills.push({ bill: b.id, amt: u }); left -= u; } }
     for (const b of dl) { if (left <= 0) break; if (b.id === billId) continue; const u = Math.min(b.due, left); bills.push({ bill: b.id, amt: u }); left -= u; }
@@ -335,6 +344,43 @@ function paymentSheet(custId = '', billId = '') {
     const id = St.newId(); await saveRec('payment', { id, no, date: d.date, cust: d.cust, amount: amt, mode: d.mode, ref: d.ref, note: d.note, bills, advance: left > 0 ? left : 0, dir: 'in' }, `✅ Receipt ${no}`);
     closeSheet(); showReceipt(id);
   }, '✅ Save + Receipt')}${dues.length ? `<h3>கட்டாத bills</h3>${dues.map((x) => `<div class="row small"><span class="grow">${esc(x.no)} • ${x.date} (${B.ageDays(x.date)} நாள்)</span><b>₹${f(x.due)}</b></div>`).join('')}` : ''}`);
+}
+// every correction keeps what it was before, who changed it and when; the admin gets an alert
+const withLog = (old, obj) => ({ ...obj, log: [...(old.log || []), { at: new Date().toISOString(), by: me().name, was: { date: old.date, amount: old.amount, type: old.type || '', mode: old.mode || '' } }].slice(-20) });
+const logHtml = (x) => (x?.log?.length ? `<h3>முன்னாடி என்ன இருந்துச்சு</h3>${[...x.log].reverse().map((l) => `<div class="small muted">${new Date(l.at).toLocaleString('en-IN')} • ${esc(l.by)} மாத்தினார் • அப்போ ₹${f(l.was.amount)} (${esc(l.was.date)})</div>`).join('')}` : '');
+async function fixSave(kind, old, obj, who) {
+  const r = await saveRec(kind, withLog(old, obj), '✅ திருத்தியாச்சு');
+  if (!r.approval) alertAdmins('✏️ பாக்கி திருத்தம்', `${me().name}: ${who} — ₹${f(old.amount)} (${old.date}) → ₹${f(obj.amount)} (${obj.date})`).catch(() => {});
+  closeSheet(); render();
+}
+function payEdit(p) {
+  sheet('✏️ வந்த பணத்தை திருத்து', `<div class="card"><b>${esc(custOf(p.cust)?.name || '')}</b> <span class="muted small">${esc(p.no || '')}</span></div>${form([{ k: 'amount', label: 'சரியான தொகை ₹', type: 'number', val: p.amount, req: true }, { k: 'date', label: 'பணம் வந்த தேதி', type: 'date', val: p.date, req: true }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['cash', 'upi', 'bank', 'cheque'], val: p.mode }, { k: 'ref', label: 'Cheque / UTR no', val: p.ref }, { k: 'note', label: 'Note', val: p.note, full: true }], async (d) => {
+    const amt = Number(d.amount); if (!(amt > 0)) throw new Error('தொகை'); let left = amt; const bills = [];
+    const dl = B.billDues({ ...D(), payment: D().payment.filter((x) => x.id !== p.id) }, p.cust); const first = (p.bills || []).map((b) => b.bill); dl.sort((a, b) => first.includes(b.id) - first.includes(a.id));
+    for (const b of dl) { if (left <= 0) break; const u = Math.min(b.due, left); bills.push({ bill: b.id, amt: u }); left -= u; }
+    await fixSave('payment', p, { ...p, amount: amt, date: d.date, mode: d.mode, ref: d.ref, note: d.note, bills, advance: Math.max(0, B.r2(left)) }, custOf(p.cust)?.name || '');
+  }, '✅ திருத்து')}${logHtml(p)}`);
+}
+// one old-book bill / receipt of a party: correct it, or add one that was missed
+function oldEntrySheet(h, party, side = 'customer') {
+  const T = side === 'customer' ? [['sale', 'Bill (நாம குடுத்த சரக்கு)'], ['receipt', 'பணம் வந்தது']] : [['purchase', 'Bill (நாம வாங்கினது)'], ['paid', 'பணம் கொடுத்தது']];
+  sheet(h ? '✏️ பழைய entry-ஐ திருத்து' : '➕ விட்டுப்போன பழைய bill', `<div class="card"><b>${esc(party)}</b></div>${form([{ k: 'type', label: 'என்ன', type: 'select', opts: T, val: h?.type || T[0][0], full: true }, { k: 'amount', label: 'தொகை ₹', type: 'number', val: h?.amount, req: true }, { k: 'date', label: 'தேதி', type: 'date', val: h?.date, req: true }, { k: 'note', label: 'Note (bill no)', val: h?.note, full: true }], async (d) => {
+    const amt = Number(d.amount); if (!(amt > 0)) throw new Error('தொகை'); const obj = { ...(h || { party, cat: '' }), type: d.type, amount: amt, date: d.date, note: d.note || '' };
+    if (h) return fixSave('hist', h, obj, party);
+    if (!confirm(`${party}\n${T.find(([k]) => k === d.type)[1]} ₹${f(amt)} (${d.date}) — சேர்க்கவா?`)) return;
+    const r = await saveRec('hist', obj); if (!r.approval) alertAdmins('➕ பழைய entry', `${me().name}: ${party} — ₹${f(amt)} (${d.date})`).catch(() => {}); closeSheet(); render();
+  }, h ? '✅ திருத்து' : '✅ சேர்')}${h ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => delRec('hist', h.id))}>🗑️ இது தப்பான entry — delete</button>${isAdmin(R()) ? '' : '<div class="small muted">Delete பண்ண Admin approval வேணும்.</div>'}${logHtml(h)}` : ''}`);
+}
+const openCredit = (x) => (x.kind === 'payment' ? showReceipt(x.id) : oldEntrySheet(D().hist.find((h) => h.id === x.id), D().hist.find((h) => h.id === x.id)?.party || ''));
+function problemBox(id) {
+  const l = B.partyProblems(D())[id] || []; if (!l.length) return '';
+  const row = (x) => `<div class="row small" ${act(() => openCredit(x))}><span class="grow">${x.date} • ${esc(x.what)}</span><b>₹${f(x.amount)}</b><span>✏️</span></div>`;
+  return `<h3>⚠️ இங்க தப்பு இருக்கலாம் (${l.length})</h3>${l.map((p) => (p.k === 'over' ? `<div class="alert yellow">Bill-ஐ விட ₹${f(p.amount)} அதிகமா பணம் வந்ததா காட்டுது. ஒரு bill விட்டுப்போயிருக்கலாம், இல்ல பணம் ரெண்டு தடவை போட்டிருக்கலாம், இல்ல advance-ஆ இருக்கலாம்.</div>`
+    : `<div class="alert yellow">ஒரே தொகை, பக்கத்து தேதி — ஒரே பணம் ரெண்டு தடவை போட்டாச்சா? தப்பானதை அழுத்தி delete பண்ணுங்க.${row(p.a)}${row(p.b)}<button class="sec small" style="margin-top:6px" ${act(async () => { for (const x of [p.a, p.b]) { const o = D()[x.kind].find((y) => y.id === x.id); if (o && !o.nodup) await St.save(x.kind, { ...o, nodup: true }); } toast('✅ சரி'); render(); })}>ரெண்டும் வேற வேற பணம் தான்</button></div>`)).join('')}`;
+}
+function chkBox(c, bal) {
+  if (!money()) return ''; const k = c.chk; const ok = k && Math.abs(k.bal - bal) < 1;
+  return `<div class="card"><div class="small">${ok ? `✅ <b>சரிபார்த்தாச்சு</b> — ${esc(k.by)}, ${esc(k.at)}` : k ? `🔎 ${esc(k.by)} ${esc(k.at)} அன்னைக்கு பார்த்தப்போ பாக்கி ₹${f(k.bal)}; அப்புறம் மாறியிருக்கு` : '🔎 இந்த party-ஐ இன்னும் சரிபார்க்கல'}</div>${ok || !can('customer') ? '' : `<button class="sec" style="width:100%;margin-top:8px" ${act(async () => { if (!confirm(`${c.name}\nபாக்கி ₹${f(bal)} சரி தானா? Bill book, receipt book-ஓட பார்த்துட்டீங்களா?`)) return; await saveRec('customer', { ...c, chk: { at: B.today(), by: me().name, bal } }, '✅ சரிபார்த்தாச்சு'); render(); })}>✅ பாக்கி ₹${f(bal)} சரி — பார்த்துட்டேன்</button>`}</div>`;
 }
 function showReceipt(id) {
   const p = D().payment.find((x) => x.id === id); if (!p) return; const c = custOf(p.cust) || {}; const s = setting();
@@ -344,7 +390,7 @@ function showReceipt(id) {
   <p>Received with thanks from <b>${esc(c.name || '')}</b></p><p>a sum of <b>${esc(B.inWords(p.amount))}</b></p><p>Pending Amount: <b>${pend > 0 ? esc(B.inWords(pend)) + ` (₹${f(pend)})` : 'Nil'}</b></p>
   <p>against <b>${kind}</b> Payment of Bill No. <b>${esc(billNos.join(', ') || '-')}</b> • by ${esc(p.mode)}${p.ref ? ' (' + esc(p.ref) + ')' : ''}</p>
   <div class="foot"><div style="font-size:22px;border:2px solid #0b4f3f;padding:4px 12px">Rs. ${f(p.amount)}/-</div><div>For ${esc(s.business || 'LORAV')}</div></div></div>`;
-  sheet('🧾 Receipt', `${html}<div class="grid2" style="margin-top:10px"><button ${act(() => { const pa = $('#printarea'); pa.innerHTML = html; document.body.classList.add('printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('printing'), 500); }, 100); })}>🖨️ Print</button><button ${act(() => { const num = String(c.mobile || '').replace(/\D/g, '').slice(-10); window.open(`https://wa.me/${num ? '91' + num : ''}?text=${encodeURIComponent(`*${s.business || 'LORAV'}* — Receipt ${p.no}\nReceived with thanks ₹${f(p.amount)} (${p.mode}) on ${p.date}.\nPending: ₹${f(Math.max(0, pend))}\nநன்றி 🙏`)}`, '_blank'); })}>📲 WhatsApp</button>${can('payment') ? `<button class="sec" ${act(() => delRec('payment', p.id))}>🗑️ Delete</button>` : ''}</div>${can('payment') ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => delRec('payment', p.id))}>🗑️ Delete receipt</button>` : ''}`);
+  sheet('🧾 Receipt', `${html}<div class="grid2" style="margin-top:10px"><button ${act(() => { const pa = $('#printarea'); pa.innerHTML = html; document.body.classList.add('printing'); setTimeout(() => { window.print(); setTimeout(() => document.body.classList.remove('printing'), 500); }, 100); })}>🖨️ Print</button><button ${act(() => { const num = String(c.mobile || '').replace(/\D/g, '').slice(-10); window.open(`https://wa.me/${num ? '91' + num : ''}?text=${encodeURIComponent(`*${s.business || 'LORAV'}* — Receipt ${p.no}\nReceived with thanks ₹${f(p.amount)} (${p.mode}) on ${p.date}.\nPending: ₹${f(Math.max(0, pend))}\nநன்றி 🙏`)}`, '_blank'); })}>📲 WhatsApp</button>${can('payment') ? `<button class="sec" ${act(() => payEdit(p))}>✏️ திருத்து</button>` : ''}</div>${can('payment') ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => delRec('payment', p.id))}>🗑️ Delete receipt</button>` : ''}${logHtml(p)}`);
 }
 
 // ---------- STOCK ----------
@@ -404,10 +450,10 @@ function countSheet() {
 }
 
 // ---------- PARTY (customers) ----------
-const partyRows = () => { const bal = B.customerBalances(D()); const q = (Q.party || '').toLowerCase(); return D().customer.filter((c) => !q || [c.name, c.mobile, c.area, c.gstin].some((x) => String(x || '').toLowerCase().includes(q))).sort((a, b) => (bal[b.id] || 0) - (bal[a.id] || 0)).map((c) => `<a class="row" style="color:inherit;text-decoration:none" href="#party/${c.id}"><div class="grow"><div class="t">${esc(c.name)}</div><div class="muted small">${esc(B.CUST_TYPES[c.type] || '')} ${esc(c.mobile || '')} ${esc(c.area || '')}</div></div><b class="${(bal[c.id] || 0) > 0 ? 'neg' : ''}">₹${f(bal[c.id] || 0)}</b></a>`).join('') || '<div class="muted">இல்லை</div>'; };
+const partyRows = () => { const bal = B.customerBalances(D()); const bad = money() ? B.partyProblems(D()) : {}; const mark = (c) => (!money() ? '' : (bad[c.id] ? ' ⚠️' : '') + (c.chk && Math.abs(c.chk.bal - (bal[c.id] || 0)) < 1 ? ' ✅' : '')); const q = (Q.party || '').toLowerCase(); return D().customer.filter((c) => !q || [c.name, c.mobile, c.area, c.gstin].some((x) => String(x || '').toLowerCase().includes(q))).sort((a, b) => (bal[b.id] || 0) - (bal[a.id] || 0)).map((c) => `<a class="row" style="color:inherit;text-decoration:none" href="#party/${c.id}"><div class="grow"><div class="t">${esc(c.name)}${mark(c)}</div><div class="muted small">${esc(B.CUST_TYPES[c.type] || '')} ${esc(c.mobile || '')} ${esc(c.area || '')}</div></div><b class="${(bal[c.id] || 0) > 0 ? 'neg' : ''}">₹${f(bal[c.id] || 0)}</b></a>`).join('') || '<div class="muted">இல்லை</div>'; };
 function partyPage() {
   const id = location.hash.split('/')[1]; if (id) return customerView(id);
-  return `${can('customer') ? `<div class="grid2" style="margin-bottom:10px"><button ${act(() => customerSheet(null))}>➕ புது Customer</button><button class="sec" ${act(() => importPick('customer'))}>📥 Excel / PDF import</button></div>` : ''}${isAdmin(R()) && custDupGroups().length ? `<div class="alert yellow" ${act(custMergeSheet)} style="margin-bottom:8px">👯 ${custDupGroups().length} customer ஒரே பெயர்ல ரெண்டு தடவை இருக்கு — பாக்கி பிரிஞ்சு தெரியுது. <b>👉 ஒன்னா சேர்</b></div>` : ''}<input id="partyq" type="search" placeholder="🔍 பெயர் / mobile / area" value="${esc(Q.party || '')}" style="margin-bottom:8px"><div class="card" id="partylist">${partyRows()}</div>`;
+  return `${can('customer') ? `<div class="grid2" style="margin-bottom:10px"><button ${act(() => customerSheet(null))}>➕ புது Customer</button><button class="sec" ${act(() => importPick('customer'))}>📥 Excel / PDF import</button></div>` : ''}${isAdmin(R()) && custDupGroups().length ? `<div class="alert yellow" ${act(custMergeSheet)} style="margin-bottom:8px">👯 ${custDupGroups().length} customer ஒரே பெயர்ல ரெண்டு தடவை இருக்கு — பாக்கி பிரிஞ்சு தெரியுது. <b>👉 ஒன்னா சேர்</b></div>` : ''}${money() ? histPartyBanner() : ''}${money() && !boss() ? histDupBanner() : ''}${money() ? '<div class="small muted" style="margin-bottom:8px">⚠️ தப்பு இருக்கலாம் • ✅ சரிபார்த்தாச்சு. பெயரை அழுத்தி உள்ள போய் பணம் சேர்க்கலாம், திருத்தலாம்.</div>' : ''}<input id="partyq" type="search" placeholder="🔍 பெயர் / mobile / area" value="${esc(Q.party || '')}" style="margin-bottom:8px"><div class="card" id="partylist">${partyRows()}</div>`;
 }
 // the same shop added twice (e.g. once as Dealer, once as Wholesale): merge into one — bills, payments and opening move to the one kept
 function custDupGroups() {
@@ -436,11 +482,13 @@ function customerView(id) {
   let prof = ''; if (money()) { const bs = D().bill.filter((b) => b.cust === id && (B.BILL_TYPES[b.type]?.ledger === 1 || b.type === 'return')); const x = bs.reduce((a, b) => { const p = B.billProfit(b, costs(), mode()); return { sale: a.sale + p.sale, profit: a.profit + p.profit }; }, { sale: 0, profit: 0 }); prof = `<div class="stat"><div class="l">இவங்ககிட்ட profit</div><div class="v pos">₹${f(x.profit)} <span class="small">${x.sale ? B.r2(x.profit / x.sale * 100) : 0}%</span></div></div>`; }
   const remind = () => { const num = String(c.mobile || '').replace(/\D/g, '').slice(-10); const upi = B.upiLink(s.upi, s.business, bal, 'Balance'); window.open(`https://wa.me/${num ? '91' + num : ''}?text=${encodeURIComponent(`வணக்கம் ${c.name} 🙏\n*${s.business || 'LORAV'}* — பாக்கி நினைவூட்டல்\n${dues.map((d) => `• ${d.no} (${d.date}) ₹${f(d.due)}`).join('\n')}\n*மொத்தம்: ₹${f(bal)}*${s.upi ? `\nUPI: ${s.upi}${upi ? '\n' + upi : ''}` : ''}\nநன்றி`)}`, '_blank'); };
   return `<a href="#party" class="small">← Party</a><h2>${esc(c.name)}</h2><div class="muted small">${esc(B.CUST_TYPES[c.type] || '')} • ${esc(c.mobile || '')} ${c.gstin ? '• ' + esc(c.gstin) : ''}${c.limit ? ` • limit ₹${f(c.limit)} / ${c.days || 0} நாள்` : ''}</div>
-  <div class="grid2" style="margin:10px 0"><div class="stat"><div class="l">பாக்கி</div><div class="v ${bal > 0 ? 'neg' : 'pos'}">₹${f(bal)}</div></div>${prof}</div>
-  <div class="grid2">${can('payment') ? `<button ${act(() => paymentSheet(id))}>💰 Payment</button>` : ''}${can('bill') ? `<button ${act(() => { newBill({ cust: c }); location.hash = '#bill/new'; })}>🧾 Bill</button>` : ''}${bal > 0 ? `<button class="sec" ${act(remind)}>📲 Reminder</button>` : ''}${can('customer') ? `<button class="sec" ${act(() => customerSheet(c))}>✏️ மாற்று</button>` : ''}</div>
+  <div class="grid2" style="margin:10px 0"><div class="stat"><div class="l">பாக்கி</div><div class="v ${bal > 0 ? 'neg' : 'pos'}">₹${f(bal)}</div></div>${prof}<div class="stat"><div class="l">மொத்த bill</div><div class="v">₹${f(led.reduce((a, x) => a + (Number(x.dr) || 0), 0))}</div></div><div class="stat"><div class="l">வந்தது (return சேர்த்து)</div><div class="v">₹${f(led.reduce((a, x) => a + (Number(x.cr) || 0), 0))}</div></div></div>
+  ${can('payment') ? `<button style="width:100%;margin-bottom:8px" ${act(() => paymentSheet(id))}>💰 பணம் வந்துச்சு — சேர்</button>` : ''}
+  <div class="grid2">${can('hist') ? `<button class="sec" ${act(() => oldEntrySheet(null, c.name))}>➕ விட்டுப்போன பழைய bill</button>` : ''}${can('bill') ? `<button ${act(() => { newBill({ cust: c }); location.hash = '#bill/new'; })}>🧾 Bill</button>` : ''}${bal > 0 ? `<button class="sec" ${act(remind)}>📲 Reminder</button>` : ''}${can('customer') ? `<button class="sec" ${act(() => customerSheet(c))}>✏️ மாற்று</button>` : ''}</div>
   ${(() => { const st = B.dcStatus(D()); const op = B.dcOpen(D(), id, st); return op.length ? `<h3>🚚 Bill ஆகாத challans (${op.length})</h3><div class="card">${op.map((d) => `<div class="row small" ${act(() => showBill(d.id))}><span class="grow">${esc(d.no)} • ${d.date}</span><span>${Object.entries(st.left[d.id]).filter(([, q]) => q > 0).map(([it, q]) => `${esc(itemOf(it)?.name || '')} ${q}`).join(', ')}</span></div>`).join('')}</div>` : ''; })()}
   ${dues.length ? `<h3>கட்டாத bills</h3><div class="card">${Object.entries(ag).map(([k, v]) => `<span class="pill ${k === '90+' && v ? 'bad' : k === '61-90' && v ? 'warn' : ''}">${k}: ₹${f(v)}</span> `).join('')}${dues.map((d) => `<div class="row small" ${act(() => showBill(d.id))}><span class="grow">${esc(d.no)} • ${d.date} (${B.ageDays(d.date)} நாள்)</span><b>₹${f(d.due)}</b></div>`).join('')}</div>` : ''}
-  <h3>Ledger</h3><div class="card"><table><tr><th>தேதி</th><th>விவரம்</th><th>Dr</th><th>Cr</th><th>மீதி</th></tr>${led.map((r) => `<tr ${r.ref ? act(() => (D().bill.some((b) => b.id === r.ref) ? showBill(r.ref) : showReceipt(r.ref))) : ''}><td>${r.date}</td><td>${esc(r.what)}</td><td>${r.dr ? f(r.dr) : ''}</td><td>${r.cr ? f(r.cr) : ''}</td><td>${f(r.bal)}</td></tr>`).join('')}</table></div>`;
+  ${money() ? problemBox(id) : ''}${chkBox(c, bal)}
+  <h3>Ledger — எல்லா bill, பணம்</h3><div class="small muted">தப்பா இருக்குற வரியை அழுத்தினா திருத்தலாம்.</div><div class="card"><table><tr><th>தேதி</th><th>விவரம்</th><th>Bill</th><th>வந்தது</th><th>மீதி</th></tr>${led.map((r) => `<tr ${r.hist ? (can('hist') ? act(() => oldEntrySheet(D().hist.find((h) => h.id === r.hist), c.name)) : '') : r.ref ? act(() => (D().bill.some((b) => b.id === r.ref) ? showBill(r.ref) : showReceipt(r.ref))) : ''}><td>${r.date}</td><td>${esc(r.what)}</td><td>${r.dr ? f(r.dr) : ''}</td><td>${r.cr ? f(r.cr) : ''}</td><td>${f(r.bal)}</td></tr>`).join('')}</table></div>`;
 }
 // a party can go only when nothing points to it (bills, payments, purchases) — otherwise the ledger would break
 async function delParty(kind, x) {
@@ -740,7 +788,7 @@ async function attExcel(mon) {
 // ---------- MORE ----------
 function morePage() {
   const s = setting(); const adm = isAdmin(R());
-  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${seesAtt() ? `<a class="tile" href="#att"><b>🕘</b>Attendance</a>` : ''}${money() ? `<a class="tile" href="#hist"><b>📈</b>Business வரலாறு</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
+  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${seesAtt() ? `<a class="tile" href="#att"><b>🕘</b>Attendance</a>` : ''}${boss() ? `<a class="tile" href="#hist"><b>📈</b>Business வரலாறு</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
   ${adm ? `<h2>🏢 Business விவரம் (bill-ல வரும்)</h2><div class="card">${form([{ k: 'business', label: 'Business பெயர்', val: s.business, full: true }, { k: 'gstin', label: 'GSTIN', val: s.gstin }, { k: 'state_code', label: 'State code', val: s.state_code || '33' }, { k: 'address', label: 'Address', val: s.address, full: true }, { k: 'phone', label: 'Phone', val: s.phone }, { k: 'email', label: 'Email', val: s.email },
     { k: 'bank_name', label: 'Bank', val: s.bank_name }, { k: 'bank_ac', label: 'A/c no', val: s.bank_ac }, { k: 'bank_ifsc', label: 'IFSC', val: s.bank_ifsc }, { k: 'upi', label: 'UPI ID (QR-க்கு)', val: s.upi }, { k: 'prefix', label: 'Bill prefix', val: s.prefix || 'LRV' },
     { k: 'terms', label: 'Bill கீழ வர்ற வரி', val: s.terms, full: true }, { k: 'summary_hour', label: 'Daily summary நேரம் (மணி 0-23, India)', type: 'number', val: s.summary_hour ?? 21 }], async (d) => { await saveRec('setting', { ...s, ...d, id: 'main' }); await St.api('/settings', { method: 'POST', body: { business: d.business } }).catch(() => {}); render(); })}</div>` : ''}
@@ -791,9 +839,9 @@ function supplierSheet() {
 }
 function supplierView(x) {
   const bal = B.supplierBalances(D())[x.id] || 0;
-  const rows = [...D().purchase.filter((p) => p.supplier === x.id).map((p) => ({ date: p.date, what: `Purchase ${p.bill_no || ''}`, dr: 0, cr: p.total, paid: p.paid })), ...D().suppay.filter((p) => p.supplier === x.id).map((p) => ({ date: p.date, what: `Payment (${p.mode})`, dr: p.amount, cr: 0 }))].sort((a, b) => a.date.localeCompare(b.date));
+  const rows = [...D().purchase.filter((p) => p.supplier === x.id).map((p) => ({ date: p.date, what: `Purchase ${p.bill_no || ''}`, dr: 0, cr: p.total, paid: p.paid })), ...D().suppay.filter((p) => p.supplier === x.id).map((p) => ({ date: p.date, what: `Payment (${p.mode})`, dr: p.amount, cr: 0 })), ...B.histOf(D(), 'supplier', x.id).map(({ h }) => ({ date: h.date, what: `📋 ${h.note || (h.type === 'paid' ? 'பழைய payment' : 'பழைய bill')}`, dr: h.type === 'paid' ? h.amount : 0, cr: h.type === 'purchase' ? h.amount : 0, h }))].sort((a, b) => a.date.localeCompare(b.date));
   sheet(`🏭 ${x.name}`, `<div class="stat"><div class="l">கொடுக்க வேண்டியது</div><div class="v ${bal > 0 ? 'neg' : 'pos'}">₹${f(bal)}</div></div>
-  <table style="margin-top:8px"><tr><th>தேதி</th><th>விவரம்</th><th>Bill</th><th>கொடுத்தது</th></tr>${rows.map((r) => `<tr><td>${r.date}</td><td>${esc(r.what)}</td><td>${r.cr ? f(r.cr) : ''}</td><td>${r.dr ? f(r.dr) : r.paid ? f(r.paid) : ''}</td></tr>`).join('')}</table>
+  <table style="margin-top:8px"><tr><th>தேதி</th><th>விவரம்</th><th>Bill</th><th>கொடுத்தது</th></tr>${rows.map((r) => `<tr ${r.h && can('hist') ? act(() => oldEntrySheet(r.h, x.name, 'supplier')) : ''}><td>${r.date}</td><td>${esc(r.what)}</td><td>${r.cr ? f(r.cr) : ''}</td><td>${r.dr ? f(r.dr) : r.paid ? f(r.paid) : ''}</td></tr>`).join('')}</table>
   <h3>💸 Supplier-க்கு payment</h3>${form([{ k: 'amount', label: 'தொகை ₹', type: 'number', req: true, val: bal > 0 ? bal : '' }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['upi', 'bank', 'cash', 'cheque'] }, { k: 'date', label: 'தேதி', type: 'date' }, { k: 'ref', label: 'UTR / cheque no' }], async (d) => { await saveRec('suppay', { supplier: x.id, sup_name: x.name, amount: Number(d.amount), mode: d.mode, date: d.date, ref: d.ref }); supplierView(x); })}${can('supplier') ? `<button class="sec" style="width:100%;margin-top:10px" ${act(() => delParty('supplier', x))}>🗑️ இந்த supplier-ஐ delete பண்ணு</button>` : ''}`);
 }
 // ---------- cash & bank ----------
@@ -1162,7 +1210,7 @@ function rolesSheet(u) {
 }
 function approvalsPage() {
   if (!APS) { St.sync().then(() => St.listApprovals()).then(async (a) => { APS = await Promise.all(a.map(async (x) => ({ ...x, obj: await St.openApproval(x) }))); render(); }).catch((e) => toast('❌ ' + e.message)); return '<div class="muted">Loading…</div>'; }
-  const desc = (a) => { const cur = D()[a.kind]?.find((x) => x.id === a.rec_id); const o = a.obj || {}; if (a.kind === 'bill') return `${cur?.no || o.no}: ₹${f(cur?.total)} → ${a.action === 'delete' ? 'DELETE' : '₹' + f(o.total)}`; if (a.kind === 'payment') return `${cur?.no || ''} ₹${f(cur?.amount)} → ${a.action === 'delete' ? 'DELETE' : '₹' + f(o.amount)}`; return `${KINDS[a.kind]?.label} ${a.action}`; };
+  const desc = (a) => { const cur = D()[a.kind]?.find((x) => x.id === a.rec_id); const o = a.obj || {}; if (a.kind === 'bill') return `${cur?.no || o.no}: ₹${f(cur?.total)} → ${a.action === 'delete' ? 'DELETE' : '₹' + f(o.total)}`; if (a.kind === 'payment') return `${cur?.no || ''} ₹${f(cur?.amount)} → ${a.action === 'delete' ? 'DELETE' : '₹' + f(o.amount)}`; if (a.kind === 'hist') return `${cur?.party || o.party || ''} ₹${f(cur?.amount)} (${cur?.date || ''}) → ${a.action === 'delete' ? 'DELETE' : '₹' + f(o.amount)}`; return `${KINDS[a.kind]?.label} ${a.action}`; };
   return `<a href="#more" class="small">← More</a><h2>✋ Approval வேணும் (${APS.length})</h2>${APS.map((a) => `<div class="card"><b>${esc(a.name)}</b> • ${esc(KINDS[a.kind]?.label)} <span class="pill warn">${a.action}</span><div>${esc(desc(a))}</div><div class="muted small">${new Date(a.ts).toLocaleString('en-IN')}</div><div class="grid2" style="margin-top:8px"><button ${act(async () => { await St.decide(a.id, true); APS = null; render(); })}>✅ சரி</button><button class="sec" ${act(async () => { await St.decide(a.id, false); APS = null; render(); })}>✕ வேண்டாம்</button></div></div>`).join('') || '<div class="card muted">எதுவும் இல்லை ✅</div>'}`;
 }
 
