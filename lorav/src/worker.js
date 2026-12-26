@@ -210,7 +210,7 @@ async function api(req, env, url) {
       if (last && Date.now() - Date.parse(last.ts) < 3.5 * 60000) return json({ ok: false, wait: true });
       await env.DB.prepare('INSERT INTO att_pt(user_id,day,ts,loc) VALUES(?,?,?,?)').bind(me.id, day, ts, body.loc).run(); return json({ ok: true });
     }
-    if (!(admin || myRoles.includes('accountant'))) return bad('Admin / Accountant மட்டும்', 403);
+    if (!(admin || myRoles.includes('coadmin') || myRoles.includes('accountant'))) return bad('Admin / Accountant மட்டும்', 403);
     if (p === '/att/list' && m === 'GET') {
       const from = String(url.searchParams.get('from') || day).slice(0, 10); const to = String(url.searchParams.get('to') || from).slice(0, 10);
       return json({ day, rows: await all(env, 'SELECT a.*, u.name, (SELECT COUNT(*) FROM att_pt t WHERE t.user_id=a.user_id AND t.day=a.day) AS pts FROM att a JOIN users u ON u.id=a.user_id WHERE a.day BETWEEN ? AND ? ORDER BY a.day, a.in_ts', from, to) });

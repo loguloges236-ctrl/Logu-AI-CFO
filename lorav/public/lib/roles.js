@@ -22,12 +22,15 @@ export const KINDS = {
 };
 export const ROLES = {
   admin: { label: 'Admin', ta: 'Main Admin', write: Object.keys(KINDS), fin: true, counters: true },
+  // sees everything the admin sees; cannot give access, change settings, or edit / delete anything without the admin's approval
+  coadmin: { label: 'Co-Admin', ta: 'நீங்க பார்க்கிற எல்லாம் பார்க்கலாம்; மாத்த / delete பண்ண உங்க approval வேணும்; access குடுக்க முடியாது', write: Object.keys(KINDS).filter((k) => !['setting', 'finsetting', 'catalog'].includes(k)), fin: true, counters: true },
   accountant: { label: 'Accountant', ta: 'கணக்கு', write: ['hist', 'item', 'customer', 'supplier', 'bill', 'payment', 'stockmove', 'itemcost', 'purchase', 'expense', 'suppay', 'transfer', 'cashclose', 'staffpay'], fin: true, counters: true },
   billing: { label: 'Billing / Sales', ta: 'Bill போடுறவர்', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
   stock: { label: 'Stock keeper', ta: 'Stock பார்ப்பவர்', write: ['item', 'stockmove', 'stockcount'], fin: false, counters: false },
   sales: { label: 'Sales rep / Delivery', ta: 'Field / Delivery', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
 };
 export const isAdmin = (roles) => roles.includes('admin');
+export const isCoAdmin = (roles) => !roles.includes('admin') && roles.includes('coadmin');
 export const canWrite = (roles, kind) => roles.some((r) => ROLES[r]?.write.includes(kind));
 export const canRead = (roles, cls) => cls === 'ops' || roles.some((r) => ROLES[r]?.fin);
 export const seesMoney = (roles) => roles.some((r) => ROLES[r]?.fin);              // cost, profit, purchase rates
@@ -36,6 +39,6 @@ export const seesPrices = (roles) => roles.some((r) => r !== 'stock');          
 const LOCKED = ['hist', 'bill', 'payment', 'purchase', 'expense', 'stockmove', 'stockcount', 'itemcost', 'suppay', 'transfer', 'cashclose', 'staffpay'];
 export function needsApproval(roles, kind, action) {
   if (isAdmin(roles)) return false;
-  if (LOCKED.includes(kind)) return true;
+  if (isCoAdmin(roles) || LOCKED.includes(kind)) return true;
   return action === 'delete';
 }

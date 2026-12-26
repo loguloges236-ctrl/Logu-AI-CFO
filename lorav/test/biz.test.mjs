@@ -96,3 +96,29 @@ test('delivery challan + bill for the same goods takes stock only once', () => {
   db.bill[1].lines[0].qty = 30; assert.equal(B.stockOf(db).a, 50); assert.equal(B.dcStatus(db).left.c1.a, 20); assert.equal(B.dcOpen(db, 'x').length, 1);
   db.bill[1].dc = []; assert.equal(B.stockOf(db).a, 20); // not linked → taken twice
 });
+
+test('old entries that repeat an app bill / purchase / expense are found once each', () => {
+  const db = { customer: [{ id: 'c1', name: 'Nathan Electricals' }, { id: 'c2', name: 'Kumar Store' }], supplier: [{ id: 's1', name: 'Alpha Lights' }],
+    bill: [{ id: 'b1', type: 'invoice', no: 'LRV-1', date: '2026-12-24', cust: 'c1', taxable: 5000, total: 5900 }, { id: 'b2', type: 'cash', no: 'LRV-2', date: '2026-12-22', cust: 'c2', taxable: 300, total: 300 }, { id: 'b3', type: 'estimate', date: '2026-12-26', cust_name: 'Velan', total: 450 }],
+    purchase: [{ id: 'p1', supplier: 's1', bill_no: '55', date: '2026-12-01', taxable: 8000, total: 8000 }], expense: [{ id: 'e1', cat: 'rent', amount: 1500, date: '2026-12-22' }], staffpay: [{ id: 'y1', kind: 'salary', name: 'Staff', amount: 6000, date: '2026-12-05' }],
+    hist: [{ id: 'h1', type: 'sale', date: '2026-12-24', party: 'Natan Electricals', amount: 5000, note: 'Bill 20' }, { id: 'h2', type: 'sale', date: '2026-12-22', party: 'Kumar Store', amount: 300, note: 'Bill 19' }, { id: 'h3', type: 'sale', date: '2026-12-18', party: 'Kumar Store', amount: 300, note: 'Bill 18' },
+      { id: 'h4', type: 'sale', date: '2026-12-26', party: 'Velan Electricals', amount: 450, note: 'Bill 21' }, { id: 'h5', type: 'purchase', date: '2026-11-26', party: 'Alpha Lights', amount: 8000, note: 'Invoice 55' }, { id: 'h6', type: 'purchase', date: '2026-10-29', party: 'Alpha Lights', amount: 7000, note: 'Invoice 77' },
+      { id: 'h7', type: 'expense', cat: 'Rent', date: '2026-12-24', party: '', amount: 1500, note: 'Office' }, { id: 'h8', type: 'expense', cat: 'Salary', date: '2026-12-24', party: '', amount: 6000, note: 'Salesman' }] };
+  const d = B.histDups(db); assert.deepEqual(d.map((x) => x.h.id).sort(), ['h1', 'h2', 'h5', 'h7', 'h8']); assert.ok(d.every((x) => x.sure));
+  db.hist[0].nodup = true; assert.ok(!B.histDups(db).some((x) => x.h.id === 'h1'));
+  assert.equal(B.sameName('Selvam Electricals', 'Salvam Electricals'), true); assert.equal(B.sameName('Mani Store', 'Murali Store'), false); assert.equal(B.sameName('Karthik Electricals', 'Banumathi Electricals'), false);
+  const h = { type: 'sale', date: '2026-01-01', party: 'A Store', amount: 100 }; // twice in the old books
+  assert.equal(B.histDups({ hist: [{ ...h, id: '1', note: 'Bill 5' }, { ...h, id: '2', note: 'Bill 6' }] }).length, 0); assert.equal(B.histDups({ hist: [{ ...h, id: '1', note: 'x' }, { ...h, id: '2', note: 'x' }] }).length, 1);
+});
+
+test('co-admin sees money but edits / deletes wait for the admin and access stays with the admin', () => {
+  const r = ['coadmin']; assert.ok(canRead(r, 'fin')); assert.ok(canWrite(r, 'purchase')); for (const k of ['setting', 'finsetting', 'catalog']) assert.ok(!canWrite(r, k));
+  for (const k of ['item', 'customer', 'bill', 'hist']) { assert.ok(needsApproval(r, k, 'edit')); assert.ok(needsApproval(r, k, 'delete')); }
+  assert.ok(needsApproval(['coadmin', 'accountant'], 'customer', 'edit')); assert.ok(!needsApproval(['admin'], 'bill', 'delete')); assert.ok(!needsApproval(['accountant'], 'customer', 'edit'));
+});
+test('ideas come only from the numbers', () => {
+  const h = (date, type, amount, party = '', cat = '') => ({ id: date + type + party, date, type, amount, party, cat }); const hist = [];
+  for (const m of ['05', '06', '07']) hist.push(h(`2026-${m}-02`, 'sale', 1000, 'Old Buyer Electricals'), h(`2026-${m}-03`, 'expense', 400, '', 'Salary')); for (const m of ['08', '09', '10']) hist.push(h(`2026-${m}-02`, 'sale', 2000, 'Natan Electricals'), h(`2026-${m}-03`, 'expense', 400, '', 'Salary'));
+  const db = { hist, bill: [], purchase: [], expense: [], customer: [], payment: [] }; const k = B.bizIdeas(db, B.history(db), { t: '2026-11-10', stockValue: 9000 }); const by = Object.fromEntries(k.map((x) => [x.k, x.text]));
+  assert.match(by.trend, /100% கூடி/); assert.match(by.quiet, /Old Buyer/); assert.doesNotMatch(by.quiet, /Natan/); assert.match(by.stock, /4\.5 மாச/); assert.match(by.fixed, /₹20 /); assert.equal(B.bizIdeas({ hist: [], bill: [], purchase: [], expense: [] }).length, 0);
+});

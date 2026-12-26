@@ -248,5 +248,6 @@ export async function deleteFile(id) { await api('/files', { method: 'PUT', body
 export async function removeMany(kind, ids) {
   const recs = []; const locals = [];
   for (const id of ids) { const cur = S.db[kind].find((x) => x.id === id); if (!cur) continue; recs.push({ id, kind, ver: cur._ver, del: true }); locals.push({ kind, id, del: true }); }
-  for (let i = 0; i < recs.length; i += 100) await pushRecs(recs.slice(i, i + 100), locals.slice(i, i + 100));
+  const out = { approval: false }; for (let i = 0; i < recs.length; i += 100) { const r = await pushRecs(recs.slice(i, i + 100), locals.slice(i, i + 100)); if (r.approval) out.approval = true; }
+  return out;
 }

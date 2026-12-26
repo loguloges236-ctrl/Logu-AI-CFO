@@ -321,3 +321,57 @@ export function histRows(rows) {
     out.push({ date, type: c.type >= 0 ? tmap(r[c.type]) : 'expense', cat: c.cat >= 0 ? String(r[c.cat] ?? '').trim() : '', party: c.party >= 0 ? String(r[c.party] ?? '').trim() : '', amount, note: c.note >= 0 ? String(r[c.note] ?? '').trim() : '' }); }
   return out;
 }
+// ---------- old entries that are also in the app (the same sale / purchase / expense counted twice) ----------
+const nmKey = (s) => { const t = String(s || '').toLowerCase().replace(/th/g, 't').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim(); return t.replace(/\b(sri|shri|electricals?|electronics|stores?|traders?|enterprises?|agency|agencies|super|mart|market|shop|the|and)\b/g, ' ').replace(/\s+/g, '') || t.replace(/\s+/g, ''); };
+const lev1 = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return a.slice(i + 1) === b.slice(i + 1) || a.slice(i) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i); };
+export function sameName(a, b) { const x = nmKey(a), y = nmKey(b); if (!x || !y) return false; return x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x) || lev1(x, y))); }
+const noOf = (s) => (String(s || '').match(/(?:bill|invoice|inv|no)[\s.#:-]*(\d+(?:-[a-z])?)\b/i) || [])[1]?.toLowerCase() || '';
+const dayGap = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+// → [{ h: old entry to remove, x: what it repeats, src: 'app' | 'hist', sure }] — nothing is removed here, the owner ticks
+export function histDups(db) {
+  const hist = (db.hist || []).filter((h) => !h.nodup && Number(h.amount) > 0); const cn = new Map((db.customer || []).map((c) => [c.id, c.name])); const sn = new Map((db.supplier || []).map((c) => [c.id, c.name]));
+  const app = [
+    ...(db.bill || []).filter((b) => BILL_TYPES[b.type]?.ledger === 1).map((b) => ({ kind: 'bill', type: 'sale', id: b.id, date: b.date, amts: [b.total, b.taxable], party: cn.get(b.cust) || b.cust_name || '', no: b.no || '', manual: noOf(b.note) })),
+    ...(db.purchase || []).map((p) => ({ kind: 'purchase', type: 'purchase', id: p.id, date: p.date, amts: [p.total, p.taxable], party: sn.get(p.supplier) || p.sup_name || '', no: p.bill_no || '', manual: String(p.bill_no || '').toLowerCase() })),
+    ...(db.expense || []).map((e) => ({ kind: 'expense', type: 'expense', id: e.id, date: e.date, amts: [e.amount], cat: e.cat || '', party: '', note: e.note || '', no: '' })),
+    ...(db.staffpay || []).filter((e) => e.kind !== 'recover').map((e) => ({ kind: 'staffpay', type: 'expense', id: e.id, date: e.date, amts: [e.amount], cat: 'Salary', party: e.name || '', no: '' })),
+  ].filter((x) => x.date);
+  const cand = [];
+  for (const h of hist) for (const x of app) {
+    if (x.type !== h.type) continue; const amt = Number(h.amount); const amts = x.amts.map(Number).filter((v) => v > 0); if (!amts.length) continue;
+    const off = Math.min(...amts.map((v) => Math.abs(v - amt))); const gap = dayGap(h.date, x.date); if (!(gap <= 31)) continue; let score = 0;
+    if (h.type === 'expense') {
+      if (off > 1) continue; const cat = String(h.cat || '').toLowerCase().split(/[^a-z]+/)[0]; const same = cat && cat !== 'other' && String(x.cat).toLowerCase().startsWith(cat);
+      if (same && (gap <= 5 || (cat === 'salary' && h.date.slice(0, 7) === x.date.slice(0, 7)))) score = Math.max(80, 90 - gap); else if (gap <= 2 && amt >= 100) score = 40 - gap;
+    } else {
+      const nm = sameName(h.party, x.party); const no = noOf(h.note); const sameNo = !!no && !!x.manual && no === x.manual; const otherNo = !!no && !!x.manual && no !== x.manual;
+      if (sameNo && nm) score = 100; else if (otherNo) continue; else if (off <= 1 && nm && gap <= 7) score = 95 - gap; else if (off <= amt * 0.03 && nm && gap <= 2) score = 50 - gap; else if (off <= 1 && gap <= 3 && amt >= 100) score = 40 - gap;
+    }
+    if (score) cand.push({ h, x, src: 'app', score, sure: score >= 80 });
+  }
+  cand.sort((a, b) => b.score - a.score || b.h.amount - a.h.amount); const usedH = new Set(), usedX = new Set(), out = [];
+  for (const c of cand) { const k = c.x.kind + c.x.id; if (usedH.has(c.h.id) || usedX.has(k)) continue; usedH.add(c.h.id); usedX.add(k); out.push(c); }
+  // the same old entry twice in the old books
+  const seen = new Map();
+  for (const h of hist) { if (usedH.has(h.id)) continue; const pk = nmKey(h.party); const k = [h.date, h.type, h.amount, pk, h.cat || ''].join('|'); const o = seen.get(k);
+    if (!o) { seen.set(k, h); continue; } const a = noOf(o.note), b = noOf(h.note); const n1 = String(o.note || '').trim(), n2 = String(h.note || '').trim(); if (n1 === n2 || (a && a === b) || (pk && !(a && b) && h.type !== 'expense')) out.push({ h, x: o, src: 'hist', score: n1 === n2 ? 85 : 45, sure: n1 === n2 }); }
+  return out.sort((a, b) => b.sure - a.sure || String(b.h.date).localeCompare(String(a.h.date)));
+}
+// ---------- 💡 what the numbers say: short, only from the owner's own data ----------
+export function bizIdeas(db, H = history(db), { t = today(), stockValue = 0 } = {}) {
+  const out = []; const now = t.slice(0, 7); const f = fmt; const full = H.months.filter((m) => m < now); const last = full.slice(-3), prev = full.slice(-6, -3); if (last.length < 2) return out;
+  const avg = (ms, k) => ms.reduce((a, m) => a + H.M[m][k], 0) / (ms.length || 1); const s3 = avg(last, 'sale'), e3 = avg(last, 'expense') + avg(last, 'gst');
+  if (e3 > 0 && s3 > 0) out.push({ icon: '⚖️', k: 'fixed', text: `கடைசி ${last.length} மாச சராசரி: sales ₹${f(s3)}, நடத்துற செலவு ₹${f(e3)}. Sales-ல ஒவ்வொரு ₹100-க்கும் ₹${Math.round((e3 / s3) * 100)} செலவுக்கே போகுது (stock விலை இல்லாம).` });
+  if (prev.length === 3) { const p3 = avg(prev, 'sale'); const g = p3 ? Math.round(((s3 - p3) / p3) * 100) : 0; if (Math.abs(g) >= 10) out.push({ icon: g > 0 ? '📈' : '📉', k: 'trend', text: g > 0 ? `Sales முந்தின 3 மாசத்தை விட ${g}% கூடியிருக்கு.` : `Sales முந்தின 3 மாசத்தை விட ${-g}% குறைஞ்சிருக்கு.` }); }
+  const from = last[0] + '-01'; const cat = {}; for (const h of db.hist || []) if (h.type === 'expense' && h.date >= from) cat[h.cat || 'Other'] = (cat[h.cat || 'Other'] || 0) + Number(h.amount); for (const x of db.expense || []) if (x.date >= from) cat[x.cat || 'Other'] = (cat[x.cat || 'Other'] || 0) + (Number(x.amount) || 0); for (const x of db.staffpay || []) if (x.date >= from) cat.Salary = (cat.Salary || 0) + (Number(x.amount) || 0);
+  const tot = Object.values(cat).reduce((a, v) => a + v, 0); const top = Object.entries(cat).filter(([c]) => !/^other$/i.test(c)).sort((a, b) => b[1] - a[1])[0]; if (top && tot && top[1] / tot >= 0.3) out.push({ icon: '💸', k: 'topcost', text: `செலவுல பெருசு: ${top[0]} — ₹${f(top[1])}, சமீபத்திய செலவுல ${Math.round((top[1] / tot) * 100)}%.` });
+  // customers who bought at least twice and then stopped
+  const cn = new Map((db.customer || []).map((c) => [c.id, c.name])); const P = new Map(); const add = (n, d, v) => { const k = nmKey(n); if (!k || n === 'Cash') return; const o = P.get(k) || { n, days: new Set(), last: '', v: 0, recent: 0 }; o.days.add(d); if (d > o.last) o.last = d; o.v += v; if (dayGap(t, d) <= 180) o.recent += v; P.set(k, o); };
+  for (const h of db.hist || []) if (h.type === 'sale' && h.party) add(h.party, h.date, Number(h.amount)); for (const b of db.bill || []) if (BILL_TYPES[b.type]?.ledger === 1) add(cn.get(b.cust) || b.cust_name || '', b.date, Number(b.total) || 0);
+  const all = [...P.values()]; const quiet = all.filter((o) => o.days.size >= 2 && dayGap(t, o.last) > 45).sort((a, b) => b.v - a.v).slice(0, 4);
+  if (quiet.length) out.push({ icon: '📞', k: 'quiet', text: `45 நாளுக்கு மேல வாங்காத பழைய customers: ${quiet.map((o) => o.n).join(', ')}. ஒரு call பண்ணி பார்க்கலாம்.` });
+  const rec = all.reduce((a, o) => a + o.recent, 0); const big = all.sort((a, b) => b.recent - a.recent)[0]; if (rec > 0 && big && big.recent / rec >= 0.2) out.push({ icon: '🎯', k: 'big', text: `6 மாச sales-ல ${Math.round((big.recent / rec) * 100)}% ${big.n} ஒருத்தர் கிட்ட இருந்து தான். அவரை தக்க வெச்சுக்கணும், மத்த customers-ஐயும் கூட்டணும்.` });
+  if (stockValue > 0 && s3 > 0 && stockValue / s3 >= 2) out.push({ icon: '📦', k: 'stock', text: `Stock-ல ₹${f(stockValue)} முடங்கியிருக்கு — ${(stockValue / s3).toFixed(1)} மாச sales அளவு. ஓடாத item-ஐ முதல்ல வித்துட்டு புதுசு வாங்கலாம்.` });
+  const due = Object.values(customerBalances(db)).filter((v) => v > 0).reduce((a, v) => a + v, 0); if (due > 0 && s3 > 0 && due / s3 >= 1) out.push({ icon: '💰', k: 'due', text: `வர வேண்டியது ₹${f(due)} — ஒரு மாச sales-ஐ விட அதிகம். Collection-ஐ முதல்ல பாருங்க.` });
+  return out;
+}

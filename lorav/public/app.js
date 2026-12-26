@@ -2,7 +2,7 @@
 import * as St from './lib/store.js';
 import * as Z from './lib/zk.js';
 import * as B from './lib/biz.js';
-import { ROLES, KINDS, canWrite, seesMoney, seesPrices, isAdmin } from './lib/roles.js';
+import { ROLES, KINDS, canWrite, seesMoney, seesPrices, isAdmin, isCoAdmin } from './lib/roles.js';
 import { reply as chatReply } from './lib/chat.js';
 import qrcode from './vendor/qrcode.mjs';
 import { pdfTable, parseInvoice, matchItem, reconcile, detectDoc, findItem, addAlias, aliasItem, normName } from './lib/pdfin.js';
@@ -124,7 +124,30 @@ function home() {
   ${money() ? `<div class="stat"><div class="l">இந்த மாசம் profit</div><div class="v pos">₹${f(d.month_profit)} <span class="small">${d.month_pct}%</span></div>${d.month_nocost ? `<div class="small muted">⚠️ landed cost இல்லாத ₹${f(d.month_nocost)} sale சேர்க்கல — Purchase போட்டா வரும்</div>` : ''}</div><div class="stat"><div class="l">Stock மதிப்பு (landed)</div><div class="v">₹${f(d.stock_value)}</div></div>` : ''}</div>` : ''}
   ${d.low.length ? `<h2>⚠️ Low stock</h2><div class="card">${d.low.map((i) => `<div class="row"><span class="grow">${esc(i.name)}</span><b class="neg">${f(B.stockOf(D())[i.id] || 0)}</b><span class="muted small">min ${i.min}</span></div>`).join('')}</div>` : ''}
   ${prices() && d.top_due.length ? `<h2>💰 Collect பண்ணணும்</h2><div class="card">${d.top_due.map((x) => `<div class="row"><a class="grow" href="#party/${x.c.id}">${esc(x.c.name)}</a><b>₹${f(x.due)}</b></div>`).join('')}</div>` : ''}
-  ${prices() ? `<h2>சமீபத்திய bills</h2><div class="card">${recent.map(billRow).join('') || '<div class="muted">இன்னும் bill இல்லை</div>'}</div>` : ''}`;
+  ${prices() ? `<h2>சமீபத்திய bills</h2><div class="card">${recent.map(billRow).join('') || '<div class="muted">இன்னும் bill இல்லை</div>'}</div>` : ''}
+  ${money() ? bizBox(d.stock_value) : ''}`;
+}
+// 📈 home: how the business is doing — this month, last 12 months (tap a month), total profit / loss, ideas from the numbers
+let BIZM = '';
+function bizBox(stockValue) {
+  const H = B.history(D()); if (!H.months.length) return '';
+  const now = B.today().slice(0, 7); const ms = []; for (let i = 11, d = new Date(now + '-01T00:00:00Z'); i >= 0; i--) ms.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
+  while (ms.length > 3 && !H.M[ms[0]]) ms.shift();
+  const zero = { sale: 0, purchase: 0, expense: 0, gst: 0, profit: 0 }; const M = (m) => H.M[m] || zero; const out = (m) => M(m).purchase + M(m).expense + M(m).gst;
+  if (!ms.includes(BIZM)) BIZM = now; const x = M(BIZM); const max = Math.max(1, ...ms.map((m) => Math.max(M(m).sale, out(m)))); const h = (v) => (v > 0 ? Math.max(3, Math.round((v / max) * 120)) : 0);
+  const mon = (m) => new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' }); const t = H.tot; const real = t.profit + (stockValue || 0); const pl = (v) => `<span class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? 'லாபம்' : 'நஷ்டம்'} ₹${f(Math.abs(v))}</span>`;
+  const ideas = B.bizIdeas(D(), H, { stockValue });
+  return `<h2>📈 Business எப்படி போகுது</h2><div class="card">
+    <div class="row small"><span class="grow">ஆரம்பத்துல இருந்து</span><b>${pl(t.profit)}</b></div>
+    <div class="row small"><span class="grow">கையில இருக்குற stock (app கணக்கு)</span><b>₹${f(stockValue || 0)}</b></div>
+    <div class="row"><span class="grow">Stock-ஐயும் சேர்த்தா</span><b>${pl(real)}</b></div>
+    <div class="bizleg small"><span><i style="background:var(--in)"></i>வந்தது (Sales)</span><span><i style="background:var(--out)"></i>போனது (stock + செலவு + GST)</span></div>
+    <div class="bizch" role="group" aria-label="மாசாமாசம் வந்தது, போனது">${ms.map((m) => `<button type="button" class="bizm ${m === BIZM ? 'on' : ''}" aria-pressed="${m === BIZM}" aria-label="${monTa(m)}: வந்தது ₹${f(M(m).sale)}, போனது ₹${f(out(m))}" title="${monTa(m)}: வந்தது ₹${f(M(m).sale)} • போனது ₹${f(out(m))}" ${act(() => { BIZM = m; const y = window.scrollY; render(); window.scrollTo(0, y); })}><span class="bizb"><i style="height:${h(M(m).sale)}px;background:var(--in)"></i><i style="height:${h(out(m))}px;background:var(--out)"></i></span><span>${mon(m)}</span></button>`).join('')}</div>
+    <h3>${monTa(BIZM)}${BIZM === now ? ' (இன்னைக்கு வரை)' : ''}</h3>
+    <div class="grid2"><div class="stat"><div class="l">வருமானம்</div><div class="v">₹${f(x.sale)}</div></div><div class="stat"><div class="l">செலவு + GST</div><div class="v">₹${f(x.expense + x.gst)}</div></div>
+    <div class="stat"><div class="l">Stock வாங்கினது</div><div class="v">₹${f(x.purchase)}</div></div><div class="stat"><div class="l">மீதி</div><div class="v ${x.profit >= 0 ? 'pos' : 'neg'}">${x.profit < 0 ? '−' : ''}₹${f(Math.abs(x.profit))}</div></div></div>
+    <a href="#hist" class="small" style="display:block;margin-top:10px">எல்லா மாசமும் பார்க்க →</a></div>
+  ${ideas.length ? `<h2>💡 என்ன பண்ணலாம்</h2><div class="card">${ideas.map((i) => `<div class="row small" style="align-items:flex-start"><span>${i.icon}</span><span class="grow">${esc(i.text)}</span></div>`).join('')}</div>` : ''}`;
 }
 async function loadAdminBox() {
   const box = $('#adminbox'); if (!box) return;
@@ -345,7 +368,7 @@ function stockPage() {
   ${can('item') && unitBad().length ? `<div class="alert yellow" ${act(unitFixSheet)} style="margin-bottom:8px">🟡 ${unitBad().length} items-ல stock எண்ணிக்கை "Unit"-ல போயிருக்கு (உதா: "${esc(unitBad()[0].unit)}") — அதனால stock மைனஸ்-ஆ தெரியுது. 👉 சரி பண்ணு</div>` : ''}
   ${can('item') && dupGroups().length ? `<div class="alert yellow" ${act(dupSheet)} style="margin-bottom:8px">🟡 ${dupGroups().reduce((n, g) => n + g.length - 1, 0)} items ஒரே பெயர்ல திரும்ப திரும்ப இருக்கு — <b>🧹 சரி பண்ணு</b></div>` : ''}
   <input id="itemq" type="search" placeholder="🔍 item / HSN / barcode" value="${esc(Q.item || '')}" style="margin-bottom:8px"><div class="card" id="itemlist2">${itemRows()}</div>
-  ${D().stockcount.length && isAdmin(R()) ? `<h2>🔢 Stock count (கவனிக்க)</h2><div class="card">${D().stockcount.filter((c) => !c.applied).map((c) => { const st = B.stockOf(D()); const it = itemOf(c.item); const diff = Number(c.qty) - (st[c.item] || 0); return `<div class="row"><span class="grow">${esc(it?.name || '?')} • எண்ணினது ${c.qty} • app ${f(st[c.item] || 0)} <span class="${diff ? 'neg' : 'pos'}">(${diff > 0 ? '+' : ''}${f(diff)})</span><div class="muted small">${esc(c.created_by || '')} • ${c.date}</div></span>${diff ? `<button class="sec" ${act(async () => { await saveRec('stockmove', { date: B.today(), item: c.item, qty: diff, why: 'count', note: 'Stock count adjust' }); await saveRec('stockcount', { ...c, applied: true }); render(); })}>Apply</button>` : ''}</div>`; }).join('') || '<div class="muted">எல்லாம் சரி</div>'}</div>` : ''}`;
+  ${D().stockcount.length && (isAdmin(R()) || isCoAdmin(R())) ? `<h2>🔢 Stock count (கவனிக்க)</h2><div class="card">${D().stockcount.filter((c) => !c.applied).map((c) => { const st = B.stockOf(D()); const it = itemOf(c.item); const diff = Number(c.qty) - (st[c.item] || 0); return `<div class="row"><span class="grow">${esc(it?.name || '?')} • எண்ணினது ${c.qty} • app ${f(st[c.item] || 0)} <span class="${diff ? 'neg' : 'pos'}">(${diff > 0 ? '+' : ''}${f(diff)})</span><div class="muted small">${esc(c.created_by || '')} • ${c.date}</div></span>${diff && isAdmin(R()) ? `<button class="sec" ${act(async () => { await saveRec('stockmove', { date: B.today(), item: c.item, qty: diff, why: 'count', note: 'Stock count adjust' }); await saveRec('stockcount', { ...c, applied: true }); render(); })}>Apply</button>` : ''}</div>`; }).join('') || '<div class="muted">எல்லாம் சரி</div>'}</div>` : ''}`;
 }
 function aliasBlock(i) {
   const al = i.aliases || []; const ed = can('item');
@@ -480,12 +503,32 @@ function histPage() {
     <div class="stat"><div class="l">நான் போட்ட முதலீடு</div><div class="v">₹${f(t.capital)}</div></div>
   </div>
   <div class="muted small">லாபம் = Sales − Purchase − செலவு − GST (கையில வந்த / போன பணக் கணக்கு). கையில இருக்குற stock-ஓட மதிப்பு இதுல சேரல.</div>
-  <div class="grid2" style="margin:10px 0"><button ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button></div>
+  ${histDupBanner()}<div class="grid2" style="margin:10px 0"><button ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button></div>
   <button class="sec" style="width:100%" ${act(histList)}>📋 எல்லா பழைய entries (${(D().hist || []).length})</button>
   <h3>மாசம் மாசமா</h3><div class="card">${H.months.slice().reverse().map((m) => { const r = H.M[m]; const out = r.purchase + r.expense + r.gst; return `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="row small"><b class="grow">${monTa(m)}</b><span class="${r.profit >= 0 ? 'pos' : 'neg'}">₹${f(r.profit)}</span></div>
     <div class="small muted">Sales ₹${f(r.sale)}</div>${bar(r.sale, '#22c55e')}<div class="small muted" style="margin-top:2px">போனது ₹${f(out)} (stock ₹${f(r.purchase)} • செலவு ₹${f(r.expense)} • GST ₹${f(r.gst)})</div>${bar(out, '#ef4444')}</div>`; }).join('') || '<div class="muted">➕ பழைய entry அல்லது 📥 Excel import வெச்சு ஆரம்பிங்க</div>'}</div>
   ${H.cats.length ? `<h3>எந்த செலவு அதிகம்</h3><div class="card">${H.cats.slice(0, 12).map(([c, v]) => `<div class="row small"><span class="grow">${esc(c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.expense ? Math.round((v / t.expense) * 100) : 0}%</span></div>`).join('')}</div>` : ''}
   ${H.parties.length ? `<h3>அதிகம் வாங்குற customers</h3><div class="card">${H.parties.slice(0, 10).map(([c, v]) => `<div class="row small"><span class="grow">${esc(custOf(c)?.name || c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.sale ? Math.round((v / t.sale) * 100) : 0}%</span></div>`).join('')}</div>` : ''}`;
+}
+// 👯 the same sale / purchase / expense both in the old books and in the app: show it, the owner ticks what to remove
+const histDupSum = (l) => l.reduce((a, d) => a + Number(d.h.amount), 0);
+function histDupBanner() {
+  const l = B.histDups(D()); if (!l.length) return ''; const sure = l.filter((d) => d.sure);
+  return `<div class="alert ${sure.length ? 'red' : 'yellow'}">👯 ${sure.length ? `<b>${sure.length} duplicate</b> இருக்கு (₹${f(histDupSum(sure))}) — ரெண்டு தடவை கணக்காகுது.` : ''} ${l.length > sure.length ? `${l.length - sure.length} சந்தேகம்.` : ''}<button class="sec" style="width:100%;margin-top:8px" ${act(histDupSheet)}>👀 பார்த்து delete பண்ணு</button></div>`;
+}
+function histDupSheet() {
+  const l = B.histDups(D()); if (!l.length) { closeSheet(); toast('✅ Duplicate எதுவும் இல்லை'); render(); return; }
+  const kind = { bill: '🧾 App bill', purchase: '🚚 App purchase', expense: '💸 App expense', staffpay: '👷 App சம்பளம்' };
+  const row = (d, k) => { const x = d.x; const xa = d.src === 'app' ? x.amts.map(Number).filter((v) => v > 0).sort((a, b) => Math.abs(a - d.h.amount) - Math.abs(b - d.h.amount))[0] : x.amount;
+    return `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><div class="row small"><span class="grow">✅ <b>இருக்கட்டும்</b> • ${d.src === 'app' ? kind[x.kind] : '📋 பழைய entry'} ${esc(x.no || '')}<div class="muted">${x.date} • ${esc(x.party || x.cat || '')} ${esc(x.note || '')}</div></span><b>₹${f(xa)}</b></div>
+    <label class="row small" style="gap:8px;margin-top:6px"><input type="checkbox" class="hdck" data-k="${k}"><span class="grow">🗑️ <b>எடுக்க வேண்டியது</b> • 📋 பழைய entry<div class="muted">${d.h.date} • ${esc(d.h.party || d.h.cat || '')} • ${esc(d.h.note || '')}</div></span><b>₹${f(d.h.amount)}</b></label>
+    <button class="sec small" style="margin-top:6px" ${act(async () => { const res = await St.save('hist', { ...d.h, nodup: true }); render(); if (res.approval) { closeSheet(); toast('✋ Admin approval-க்கு அனுப்பியாச்சு'); } else { toast('👍 இனி இதை காட்டாது'); histDupSheet(); } })}>இது duplicate இல்ல</button></div>`; };
+  const sure = l.filter((d) => d.sure), may = l.filter((d) => !d.sure);
+  sheet('👯 Duplicate entries', `<p class="small muted">ஒரே கணக்கு ரெண்டு இடத்துல இருக்கு. Tick பண்ணின பழைய entry மட்டும் delete ஆகும்; app-ல போட்ட bill, stock, பாக்கி மாறாது.</p>${tickBar('hdck')}
+  ${sure.length ? `<h3>🔴 ஒண்ணே தான் (${sure.length})</h3><div class="card">${sure.map((d, k) => row(d, k)).join('')}</div>` : ''}
+  ${may.length ? `<h3>🟡 சந்தேகம் — பார்த்து சொல்லுங்க (${may.length})</h3><div class="card">${may.map((d, k) => row(d, sure.length + k)).join('')}</div>` : ''}
+  <button style="width:100%;margin-top:8px" ${act(async () => { const o = [...sure, ...may]; const pick = ticked('hdck').map((k) => o[k]); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); if (!confirm(`${pick.length} பழைய entry (₹${f(histDupSum(pick))}) delete பண்ணவா? திரும்ப எடுக்க முடியாது.`)) return;
+    const res = await St.removeMany('hist', pick.map((d) => d.h.id)); render(); if (res.approval) { closeSheet(); toast('✋ Admin approval-க்கு அனுப்பியாச்சு'); } else { toast(`✅ ${pick.length} duplicate எடுத்தாச்சு`); histDupSheet(); } })}>🗑️ Tick பண்ணினதை delete (<span class="hdck-n">0</span>)</button>`);
 }
 function histSheet(h) {
   sheet(h ? '✏️ பழைய entry' : '➕ பழைய entry', form([
@@ -508,8 +551,9 @@ async function histImport(file) {
   const rows = await sheetRows(file, (r) => B.histRows(r).length); const list = B.histRows(rows);
   if (!list.length) throw new Error('Date, Amount column கண்டுபிடிக்க முடியல — முதல் வரியில Date / Type / Category / Party / Amount / Note heading வேணும்');
   const key = (x) => [x.date, x.type, x.amount, (x.party || '').toLowerCase(), (x.note || '').toLowerCase()].join('|'); const have = new Set((D().hist || []).map(key)); const fresh = list.filter((x) => !have.has(key(x)));
-  sheet('📥 பழைய கணக்கு import', `<p>${list.length} entries • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length}</p><p class="small muted">பார்த்து சரியானதை மட்டும் ✔ tick பண்ணுங்க.</p>${tickBar('hick')}
-  <div class="card">${fresh.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="hick" data-k="${k}"><span class="grow">${x.date} • ${esc(B.HIST_TYPES[x.type])}${x.cat ? ' • ' + esc(x.cat) : ''}${x.party ? ' • ' + esc(x.party) : ''}<div class="muted">${esc(x.note)}</div></span><b>₹${f(x.amount)}</b></label>`).join('')}</div>
+  const twice = new Set(B.histDups({ ...D(), hist: fresh.map((x, k) => ({ ...x, id: k })) }).map((d) => d.h.id));
+  sheet('📥 பழைய கணக்கு import', `<p>${list.length} entries • புதுசு <b>${fresh.length}</b> • ஏற்கனவே இருக்கிறது ${list.length - fresh.length}</p><p class="small muted">பார்த்து சரியானதை மட்டும் ✔ tick பண்ணுங்க.</p>${twice.size ? `<div class="alert yellow">👯 ${twice.size} entries ஏற்கனவே app-ல இருக்கிற மாதிரி தெரியுது — கீழ 👯 குறி பாருங்க, அதை tick பண்ணாதீங்க.</div>` : ''}${tickBar('hick')}
+  <div class="card">${fresh.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="hick" data-k="${k}"><span class="grow">${twice.has(k) ? '👯 ' : ''}${x.date} • ${esc(B.HIST_TYPES[x.type])}${x.cat ? ' • ' + esc(x.cat) : ''}${x.party ? ' • ' + esc(x.party) : ''}<div class="muted">${esc(x.note)}</div></span><b>₹${f(x.amount)}</b></label>`).join('')}</div>
   <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('hick'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); await St.saveMany('hist', pick.map((k) => ({ ...fresh[k], id: St.newId() }))); closeSheet(); toast(`✅ ${pick.length} சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை சேர் (<span class="hick-n">0</span>)</button>`);
 }
 
@@ -526,7 +570,8 @@ function unitFixSheet() {
 // ---------- ATTENDANCE (check-in / out with place, route while working) ----------
 // Times come from the server clock. Places are sealed on this phone to the attendance key: only admin / accountant can open them.
 let ATT = null; let ATTL = null; let ATTD = ''; let ATTM = ''; let ATTPRIV = null;
-const staffUser = () => !isAdmin(R());
+const staffUser = () => !isAdmin(R()) && !isCoAdmin(R());
+const seesAtt = () => isAdmin(R()) || isCoAdmin(R()) || R().includes('accountant');
 const hm = (t) => (t ? new Date(t).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : ''); // staff work in India: show India time everywhere
 const hrs = (a, b) => { const m = Math.max(0, Math.round(((b ? Date.parse(b) : Date.now()) - Date.parse(a)) / 60000)); return `${Math.floor(m / 60)}h ${m % 60}m`; };
 const mapUrl = (l) => `https://www.google.com/maps?q=${l.lat},${l.lng}`;
@@ -622,7 +667,7 @@ async function attMonth(mon) {
   return Object.values(by).sort((a, b) => a.name.localeCompare(b.name));
 }
 async function attMonthBox(id, mon) {
-  const el = document.getElementById(id); if (!el || !(isAdmin(R()) || R().includes('accountant'))) return;
+  const el = document.getElementById(id); if (!el || !seesAtt()) return;
   try { const list = await attMonth(mon); el.innerHTML = `<div class="card"><div class="muted small">📅 ${mon} attendance</div>${list.map((b) => `<div class="row small"><span class="grow"><b>${esc(b.name)}</b></span><span>${b.days} நாள்</span><span class="${b.late ? 'neg' : 'muted'}">${b.late} late</span><span class="muted">${Math.floor(b.min / 60)}h</span></div>`).join('') || '<div class="muted small">இந்த மாசம் attendance இல்லை</div>'}</div>`; } catch { /* offline */ }
 }
 async function attExcel(mon) {
@@ -637,7 +682,7 @@ async function attExcel(mon) {
 // ---------- MORE ----------
 function morePage() {
   const s = setting(); const adm = isAdmin(R());
-  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${adm || R().includes('accountant') ? `<a class="tile" href="#att"><b>🕘</b>Attendance</a>` : ''}${money() ? `<a class="tile" href="#hist"><b>📈</b>Business வரலாறு</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
+  return `<div class="tiles"><a class="tile" ${act(catalogSheet)}><b>📖</b>Catalog</a>${adm ? `<a class="tile" href="#users"><b>👤</b>Users / Access</a><a class="tile" href="#approvals"><b>✋</b>Approvals</a>` : ''}${seesAtt() ? `<a class="tile" href="#att"><b>🕘</b>Attendance</a>` : ''}${money() ? `<a class="tile" href="#hist"><b>📈</b>Business வரலாறு</a>` : ''}${money() ? `<a class="tile" ${act(() => purchaseSheet())}><b>🚚</b>Purchase</a><a class="tile" ${act(expenseSheet)}><b>💸</b>Expense</a><a class="tile" ${act(reportSheet)}><b>📊</b>Reports</a>` : ''}${money() ? `<a class="tile" ${act(supplierSheet)}><b>🏭</b>Suppliers</a><a class="tile" ${act(cashSheet)}><b>🏦</b>Cash & Bank</a><a class="tile" ${act(() => gstSheet())}><b>🧾</b>GST</a><a class="tile" ${act(staffPaySheet)}><b>👷</b>சம்பளம் / Advance</a>` : ''}${can('cashclose') ? `<a class="tile" ${act(closingSheet)}><b>🔒</b>இன்னைக்கு cash closing</a>` : ''}${adm ? `<a class="tile" ${act(auditSheet)}><b>📜</b>Activity log</a>` : ''}</div>
   ${adm ? `<h2>🏢 Business விவரம் (bill-ல வரும்)</h2><div class="card">${form([{ k: 'business', label: 'Business பெயர்', val: s.business, full: true }, { k: 'gstin', label: 'GSTIN', val: s.gstin }, { k: 'state_code', label: 'State code', val: s.state_code || '33' }, { k: 'address', label: 'Address', val: s.address, full: true }, { k: 'phone', label: 'Phone', val: s.phone }, { k: 'email', label: 'Email', val: s.email },
     { k: 'bank_name', label: 'Bank', val: s.bank_name }, { k: 'bank_ac', label: 'A/c no', val: s.bank_ac }, { k: 'bank_ifsc', label: 'IFSC', val: s.bank_ifsc }, { k: 'upi', label: 'UPI ID (QR-க்கு)', val: s.upi }, { k: 'prefix', label: 'Bill prefix', val: s.prefix || 'LRV' },
     { k: 'terms', label: 'Bill கீழ வர்ற வரி', val: s.terms, full: true }, { k: 'summary_hour', label: 'Daily summary நேரம் (மணி 0-23, India)', type: 'number', val: s.summary_hour ?? 21 }], async (d) => { await saveRec('setting', { ...s, ...d, id: 'main' }); await St.api('/settings', { method: 'POST', body: { business: d.business } }).catch(() => {}); render(); })}</div>` : ''}
@@ -757,7 +802,7 @@ async function importFile(file, what) {
 const ticked = (cls) => [...document.querySelectorAll('input.' + cls)].filter((c) => c.checked).map((c) => +c.dataset.k);
 const tickCount = (cls) => document.querySelectorAll('.' + cls + '-n').forEach((e) => { e.textContent = ticked(cls).length; });
 const tickBar = (cls) => `<div style="display:flex;gap:6px;margin:6px 0"><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = true; }); tickCount(cls); })}>☑️ எல்லாம் tick</button><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = false; }); tickCount(cls); })}>⬜ எல்லாம் எடு</button><span class="small muted" style="align-self:center">✔ <b class="${cls}-n">0</b></span></div>`;
-document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck', 'hick']) if (c.classList.contains(k)) tickCount(k); });
+document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck', 'hick', 'hdck']) if (c.classList.contains(k)) tickCount(k); });
 function importPreview(rows, what) {
   const list = B.importRows(rows, what);
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
