@@ -517,11 +517,11 @@ function histPage() {
 // 👥 names in the old books that are not yet a customer / supplier in the app — the owner ticks which to add
 function histNewParties() {
   const out = []; const seen = new Set();
-  for (const [kind, type] of [['customer', 'sale'], ['supplier', 'purchase']]) {
+  for (const [kind, types] of [['customer', ['sale', 'receipt']], ['supplier', ['purchase', 'paid']]]) {
     const have = D()[kind].map((c) => c.name);
-    for (const h of D().hist || []) { const n = String(h.party || '').trim(); if (h.type !== type || !n || /^cash$/i.test(n)) continue; const k = kind + '|' + n.toLowerCase();
+    for (const h of D().hist || []) { const n = String(h.party || '').trim(); if (!types.includes(h.type) || !n || /^cash$/i.test(n)) continue; const k = kind + '|' + n.toLowerCase();
       if (seen.has(k) || have.some((x) => B.sameName(x, n))) continue; seen.add(k);
-      const tot = (D().hist || []).filter((x) => x.type === type && B.sameName(x.party, n)).reduce((a, x) => a + Number(x.amount), 0); out.push({ kind, name: n, tot }); }
+      const tot = (D().hist || []).filter((x) => x.type === types[0] && B.sameName(x.party, n)).reduce((a, x) => a + Number(x.amount), 0); out.push({ kind, name: n, tot }); }
   }
   return out;
 }

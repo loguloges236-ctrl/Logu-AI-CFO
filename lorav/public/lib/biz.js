@@ -100,13 +100,24 @@ export function customerBalances(db) {
   const bal = {}; for (const c of db.customer) bal[c.id] = Number(c.opening) || 0;
   for (const b of db.bill) { const s = BILL_TYPES[b.type]?.ledger || 0; if (s && b.cust) bal[b.cust] = (bal[b.cust] || 0) + s * (Number(b.total) || 0); }
   for (const p of db.payment) if (p.cust && p.dir !== 'out') bal[p.cust] = (bal[p.cust] || 0) - (Number(p.amount) || 0);
+  for (const { id, h } of histOf(db, 'customer')) bal[id] = (bal[id] || 0) + (h.type === 'sale' ? 1 : -1) * (Number(h.amount) || 0); // old books: bills − receipts
   return bal;
+}
+// old-book entries that belong to a customer / supplier in the app (matched by name)
+const HIST_SIDE = { customer: ['sale', 'receipt'], supplier: ['purchase', 'paid'] };
+export function histOf(db, kind, only) {
+  const list = (db[kind] || []).filter((c) => !only || c.id === only); if (!list.length) return []; const out = []; const memo = new Map();
+  for (const h of db.hist || []) { if (!HIST_SIDE[kind].includes(h.type) || !h.party) continue; let id = memo.get(h.party);
+    if (id === undefined) { id = (list.find((c) => c.name.trim().toLowerCase() === h.party.trim().toLowerCase()) || list.find((c) => sameName(c.name, h.party)))?.id || null; memo.set(h.party, id); }
+    if (id) out.push({ id, h }); }
+  return out;
 }
 export function ledger(db, custId) {
   const c = db.customer.find((x) => x.id === custId); const rows = [];
   if (c && Number(c.opening)) rows.push({ date: '', what: 'Opening balance', dr: Number(c.opening), cr: 0 });
   for (const b of db.bill) { const s = BILL_TYPES[b.type]?.ledger || 0; if (s && b.cust === custId) rows.push({ date: b.date, what: `${BILL_TYPES[b.type].ta} ${b.no}`, dr: s > 0 ? b.total : 0, cr: s < 0 ? b.total : 0, ref: b.id }); }
   for (const p of db.payment) if (p.cust === custId && p.dir !== 'out') rows.push({ date: p.date, what: `Payment ${p.no || ''} (${p.mode || 'cash'})`, dr: 0, cr: Number(p.amount) || 0, ref: p.id });
+  for (const { h } of histOf(db, 'customer', custId)) rows.push({ date: h.date, what: `📋 பழைய ${h.type === 'sale' ? 'bill' : 'receipt'}${h.note ? ' • ' + h.note : ''}`, dr: h.type === 'sale' ? Number(h.amount) : 0, cr: h.type === 'receipt' ? Number(h.amount) : 0 });
   rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
   let run = 0; for (const r of rows) { run += r.dr - r.cr; r.bal = r2(run); }
   return rows;
@@ -171,6 +182,7 @@ export function supplierBalances(db) {
   const bal = {}; for (const s of db.supplier) bal[s.id] = Number(s.opening) || 0;
   for (const p of db.purchase) if (p.supplier) bal[p.supplier] = (bal[p.supplier] || 0) + (Number(p.total) || 0) - (Number(p.paid) || 0);
   for (const p of db.suppay) if (p.supplier) bal[p.supplier] = (bal[p.supplier] || 0) - (Number(p.amount) || 0);
+  for (const { id, h } of histOf(db, 'supplier')) bal[id] = (bal[id] || 0) + (h.type === 'purchase' ? 1 : -1) * (Number(h.amount) || 0);
   return bal;
 }
 // ---------- cash & bank: every rupee in / out by account ----------
@@ -291,13 +303,13 @@ export function importRows(rows, what) {
 }
 
 // ---------- business history: old hand-written books (hist) + everything entered in the app, month by month ----------
-export const HIST_TYPES = { sale: 'Sales', purchase: 'Purchase (stock வாங்கினது)', expense: 'செலவு', gst: 'GST கட்டினது', capital: 'முதலீடு (நான் போட்ட பணம்)' };
+export const HIST_TYPES = { sale: 'Sales (bill)', receipt: 'பணம் வந்தது (customer கொடுத்தது)', purchase: 'Purchase (stock வாங்கினது)', paid: 'Supplier-க்கு கொடுத்தது', expense: 'செலவு', gst: 'GST கட்டினது', capital: 'முதலீடு (நான் போட்ட பணம்)' };
 export const HIST_CATS = ['License / registration', 'Auditor', 'Marketing / app', 'Transport', 'Rent', 'Salary', 'Electricity', 'Phone / internet', 'Travel', 'Tea / food', 'Bank charges', 'Other'];
 export function history(db) {
   const M = {}; const cat = {}; const party = {}; let first = '';
   const at = (d) => { const m = String(d || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(m)) return null; if (!first || m < first) first = m; return (M[m] = M[m] || { sale: 0, purchase: 0, expense: 0, gst: 0, capital: 0 }); };
   const addC = (c, v) => { cat[c] = (cat[c] || 0) + v; };
-  for (const h of db.hist || []) { const r = at(h.date); const v = Number(h.amount) || 0; if (!r || !HIST_TYPES[h.type]) continue; r[h.type] += v;
+  for (const h of db.hist || []) { const r = at(h.date); const v = Number(h.amount) || 0; if (!r || !HIST_TYPES[h.type] || !(h.type in r)) continue; r[h.type] += v; // receipts / supplier payments move party balances, not profit
     if (h.type === 'expense') addC(h.cat || 'Other', v); if (h.type === 'sale' && h.party) party[h.party] = (party[h.party] || 0) + v; }
   for (const b of db.bill) { const s = BILL_TYPES[b.type]?.ledger || 0; if (!s) continue; const r = at(b.date); if (!r) continue; const v = s * (Number(b.total) || 0); r.sale += v; const n = b.cust || b.cust_name || 'Cash'; party[n] = (party[n] || 0) + v; }
   for (const p of db.purchase) { const r = at(p.date); if (r) r.purchase += Number(p.total) || 0; }
@@ -314,7 +326,7 @@ export function histRows(rows) {
   const h = rows[0].map((x) => String(x ?? '').toLowerCase().trim()); const pick = (re) => h.findIndex((x) => re.test(x));
   const c = { date: pick(/date|தேதி/), type: pick(/type|வகை|kind/), cat: pick(/categ|head|purpose/), party: pick(/party|customer|supplier|name|பெயர்/), amount: pick(/amount|total|தொகை|rs|₹/), note: pick(/note|detail|desc|particular/) };
   if (c.date < 0 || c.amount < 0) return [];
-  const tmap = (t) => { t = String(t || '').toLowerCase(); return /sale|விற்|sold/.test(t) ? 'sale' : /purch|stock|வாங்/.test(t) ? 'purchase' : /gst|tax/.test(t) ? 'gst' : /capital|invest|முதல/.test(t) ? 'capital' : 'expense'; };
+  const tmap = (t) => { t = String(t || '').toLowerCase(); return /receipt|received|collection|வந்தது|வரவு/.test(t) ? 'receipt' : /paid to|supplier pay|சப்ளையர்.*கொடு/.test(t) ? 'paid' : /sale|விற்|sold/.test(t) ? 'sale' : /purch|stock|வாங்/.test(t) ? 'purchase' : /gst|tax/.test(t) ? 'gst' : /capital|invest|முதல/.test(t) ? 'capital' : 'expense'; };
   const day = (v) => { if (v instanceof Date) return v.toISOString().slice(0, 10); if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10); const s = String(v || '').trim(); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; return ''; };
   const out = [];
   for (const r of rows.slice(1)) { const amount = Number(String(r[c.amount] ?? '').replace(/[₹,\s]/g, '')); const date = day(r[c.date]); if (!date || !(amount > 0)) continue;

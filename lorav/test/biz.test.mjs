@@ -122,3 +122,10 @@ test('ideas come only from the numbers', () => {
   const db = { hist, bill: [], purchase: [], expense: [], customer: [], payment: [] }; const k = B.bizIdeas(db, B.history(db), { t: '2026-11-10', stockValue: 9000 }); const by = Object.fromEntries(k.map((x) => [x.k, x.text]));
   assert.match(by.trend, /100% கூடி/); assert.match(by.quiet, /Old Buyer/); assert.doesNotMatch(by.quiet, /Natan/); assert.match(by.stock, /4\.5 மாச/); assert.match(by.fixed, /₹20 /); assert.equal(B.bizIdeas({ hist: [], bill: [], purchase: [], expense: [] }).length, 0);
 });
+
+test('old-book bills and receipts move the party balance, not the profit', () => {
+  const db = { customer: [{ id: 'c1', name: 'Jeyam Electricals' }], supplier: [{ id: 's1', name: 'Calyx' }], bill: [], payment: [], purchase: [], suppay: [], expense: [],
+    hist: [{ id: 1, type: 'sale', party: 'Jeyam Electricals', amount: 25000, date: '2025-03-18' }, { id: 2, type: 'receipt', party: 'jeyam electrical', amount: 20000, date: '2025-04-01' }, { id: 3, type: 'purchase', party: 'Calyx', amount: 9500, date: '2026-12-12' }, { id: 4, type: 'paid', party: 'Calyx', amount: 3000, date: '2026-12-12' }] };
+  assert.equal(B.customerBalances(db).c1, 5000); assert.equal(B.supplierBalances(db).s1, 6500); assert.equal(B.ledger(db, 'c1').at(-1).bal, 5000);
+  assert.equal(B.history(db).tot.sale, 25000); assert.deepEqual(B.histRows([['Date', 'Type', 'Party', 'Amount'], ['01/04/2025', 'Receipt', 'Jeyam', '200']])[0].type, 'receipt');
+});
