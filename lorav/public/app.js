@@ -507,12 +507,32 @@ function histPage() {
   <div class="card"><div class="row small"><span class="grow">கையில இருக்குற stock (landed விலை)</span><b>₹${f(sv)}</b></div>
     <div class="row"><span class="grow">Stock-ஐயும் சேர்த்தா</span><b class="${real >= 0 ? 'pos' : 'neg'}">${real >= 0 ? 'லாபம்' : 'நஷ்டம்'} ₹${f(Math.abs(real))}</b></div></div>
   <div class="muted small">லாபம் = Sales − Purchase − செலவு − GST. Purchase, செலவு எல்லாம் உங்க பணம் தான் — வந்த sales பணம் போக மீதியை நீங்க கையில இருந்து போட்டீங்க, அது தான் "நான் கையில இருந்து போட்டது". தனியா entry போட வேண்டாம்.</div>
-  ${histDupBanner()}<div class="grid2" style="margin:10px 0"><button ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button></div>
+  ${histDupBanner()}${histPartyBanner()}<div class="grid2" style="margin:10px 0"><button ${act(() => histSheet(null))}>➕ பழைய entry</button><button class="sec" ${act(() => pickFile('.xlsx,.xls,.csv', histImport))}>📥 Excel import</button></div>
   <button class="sec" style="width:100%" ${act(histList)}>📋 எல்லா பழைய entries (${(D().hist || []).length})</button>
   <h3>மாசம் மாசமா</h3><div class="card">${H.months.slice().reverse().map((m) => { const r = H.M[m]; const out = r.purchase + r.expense + r.gst; return `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><div class="row small"><b class="grow">${monTa(m)}</b><span class="${r.profit >= 0 ? 'pos' : 'neg'}">₹${f(r.profit)}</span></div>
     <div class="small muted">Sales ₹${f(r.sale)}</div>${bar(r.sale, '#22c55e')}<div class="small muted" style="margin-top:2px">போனது ₹${f(out)} (stock ₹${f(r.purchase)} • செலவு ₹${f(r.expense)} • GST ₹${f(r.gst)})</div>${bar(out, '#ef4444')}</div>`; }).join('') || '<div class="muted">➕ பழைய entry அல்லது 📥 Excel import வெச்சு ஆரம்பிங்க</div>'}</div>
   ${H.cats.length ? `<h3>எந்த செலவு அதிகம்</h3><div class="card">${H.cats.slice(0, 12).map(([c, v]) => `<div class="row small"><span class="grow">${esc(c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.expense ? Math.round((v / t.expense) * 100) : 0}%</span></div>`).join('')}</div>` : ''}
   ${H.parties.length ? `<h3>அதிகம் வாங்குற customers</h3><div class="card">${H.parties.slice(0, 10).map(([c, v]) => `<div class="row small"><span class="grow">${esc(custOf(c)?.name || c)}</span><b>₹${f(v)}</b><span class="muted" style="width:44px;text-align:right">${t.sale ? Math.round((v / t.sale) * 100) : 0}%</span></div>`).join('')}</div>` : ''}`;
+}
+// 👥 names in the old books that are not yet a customer / supplier in the app — the owner ticks which to add
+function histNewParties() {
+  const out = []; const seen = new Set();
+  for (const [kind, type] of [['customer', 'sale'], ['supplier', 'purchase']]) {
+    const have = D()[kind].map((c) => c.name);
+    for (const h of D().hist || []) { const n = String(h.party || '').trim(); if (h.type !== type || !n || /^cash$/i.test(n)) continue; const k = kind + '|' + n.toLowerCase();
+      if (seen.has(k) || have.some((x) => B.sameName(x, n))) continue; seen.add(k);
+      const tot = (D().hist || []).filter((x) => x.type === type && B.sameName(x.party, n)).reduce((a, x) => a + Number(x.amount), 0); out.push({ kind, name: n, tot }); }
+  }
+  return out;
+}
+function histPartyBanner() { const l = histNewParties(); return l.length ? `<div class="alert yellow">👥 பழைய bills-ல <b>${l.length}</b> பெயர் Party list-ல இல்லை<button class="sec" style="width:100%;margin-top:8px" ${act(histPartySheet)}>👀 பார்த்து சேர்</button></div>` : ''; }
+function histPartySheet() {
+  const l = histNewParties(); if (!l.length) { closeSheet(); toast('✅ எல்லா பெயரும் Party-ல இருக்கு'); render(); return; }
+  sheet('👥 பழைய bills-ல இருக்குற பெயர்கள்', `<p class="small muted">Tick பண்ணினது மட்டும் Party list-ல சேரும். ஒரே ஆளுக்கு ரெண்டு spelling இருந்தா ஒன்னை மட்டும் tick பண்ணுங்க.</p>${tickBar('hpck')}
+  <div class="card">${l.map((x, k) => `<label class="row small" style="gap:8px"><input type="checkbox" class="hpck" data-k="${k}"><span class="grow"><b>${esc(x.name)}</b><div class="muted">${x.kind === 'customer' ? '🧑 Customer' : '🏭 Supplier'}</div></span><span>₹${f(x.tot)}</span></label>`).join('')}</div>
+  <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('hpck').map((k) => l[k]); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க');
+    const c = pick.filter((x) => x.kind === 'customer').map((x) => ({ id: St.newId(), name: x.name, type: 'retail', note: 'பழைய bills-ல இருந்து' })); const sp = pick.filter((x) => x.kind === 'supplier').map((x) => ({ id: St.newId(), name: x.name, note: 'பழைய bills-ல இருந்து' }));
+    if (c.length) await St.saveMany('customer', c); if (sp.length) await St.saveMany('supplier', sp); closeSheet(); toast(`✅ ${pick.length} பெயர் Party-ல சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை சேர் (<span class="hpck-n">0</span>)</button>`);
 }
 // 👯 the same sale / purchase / expense both in the old books and in the app: show it, the owner ticks what to remove
 const histDupSum = (l) => l.reduce((a, d) => a + Number(d.h.amount), 0);
@@ -806,7 +826,7 @@ async function importFile(file, what) {
 const ticked = (cls) => [...document.querySelectorAll('input.' + cls)].filter((c) => c.checked).map((c) => +c.dataset.k);
 const tickCount = (cls) => document.querySelectorAll('.' + cls + '-n').forEach((e) => { e.textContent = ticked(cls).length; });
 const tickBar = (cls) => `<div style="display:flex;gap:6px;margin:6px 0"><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = true; }); tickCount(cls); })}>☑️ எல்லாம் tick</button><button class="sec" ${act(() => { document.querySelectorAll('input.' + cls).forEach((c) => { c.checked = false; }); tickCount(cls); })}>⬜ எல்லாம் எடு</button><span class="small muted" style="align-self:center">✔ <b class="${cls}-n">0</b></span></div>`;
-document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck', 'hick', 'hdck']) if (c.classList.contains(k)) tickCount(k); });
+document.addEventListener('change', (e) => { const c = e.target; if (c.type === 'checkbox') for (const k of ['imck', 'imup', 'ivck', 'dpck', 'ufck', 'hick', 'hdck', 'hpck']) if (c.classList.contains(k)) tickCount(k); });
 function importPreview(rows, what) {
   const list = B.importRows(rows, what);
   if (!list.length) throw new Error('இந்த file-ல பெயர் column கண்டுபிடிக்க முடியல — முதல் வரியில "Name" மாதிரி heading வேணும்');
