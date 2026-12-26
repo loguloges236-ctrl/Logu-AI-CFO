@@ -5,7 +5,7 @@ import { parseStatementRows, parsePdfLines, toTxns, accountInfo, closingFromRows
 import { parseReceipt, parseNoteLines } from './lib/receipt.js';
 import { prepImage } from './lib/ocrprep.js';
 import { parseChatEntry } from './lib/text.js';
-import { monthSummary, fmt as fmtI, summaryText, selfTransfers } from './lib/calc.js';
+import { monthSummary, fmt as fmtI, summaryText, selfTransfers, pendingPays } from './lib/calc.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => { const v = Math.round(Number(n) || 0); const neg = v < 0; const s = String(Math.abs(v)); const l3 = s.slice(-3); const r = s.slice(0, -3); return (neg ? '-' : '') + (r ? r.replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + l3 : l3); };
@@ -204,6 +204,29 @@ document.addEventListener('input', (e) => { if (e.target.id === 'txq') { TXQ = e
 function setBalSheet(a) {
   sheet(`✏️ ${esc(a.name)}`, form([{ k: 'value', label: 'இப்போ இருக்கிற balance (minus-ன்னா -1951.54)', type: 'number', val: a.value, req: true }, { k: 'name', label: 'பெயர்', val: a.name }], async (d) => { await St.update('assets', a.id, { name: d.name || a.name }); await St.setAccountBalance(a.id, Number(d.value), today()); closeSheet(); toast('✅ Balance update'); await refresh(); }, '✅ Save'));
 }
+// ---------- "கொடுத்தாச்சா?" cards: stay until Yes ----------
+function payAsk() {
+  const P = pendingPays(St.S.data, today()); if (!P.length) return '';
+  const no = St.S.data.meta.pay_no || {};
+  return P.map((p) => { const k = `${p.kind}:${p.id}:${p.due}`; const said = no[k];
+    return `<div class="card" style="border:2px solid ${p.dir === 'in' ? '#22c55e' : '#f59e0b'};margin-bottom:8px"><div><b>${p.dir === 'in' ? '💰' : '💸'} ${esc(p.name)} ${esc(p.what)} ₹${fmt(p.amount)}</b></div>
+    <div class="muted small">${p.due} due${said ? ` • ${said}-ல "இன்னும் இல்ல"-னு சொன்னீங்க` : ''}</div><div style="margin:6px 0">${p.dir === 'in' ? 'பணம் வந்துச்சா?' : 'கொடுத்தாச்சா?'}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button ${act(() => paySheet(p))}>✅ ${p.dir === 'in' ? 'வந்துச்சு' : 'கொடுத்தாச்சு'}</button><button class="sec" ${act(async () => { St.S.data.meta.pay_no = { ...(St.S.data.meta.pay_no || {}), [k]: today() }; await St.save(['meta']); toast('சரி Boss, கொடுக்கிற வரைக்கும் தினமும் கேப்பேன்'); render(); })}>⏳ இன்னும் இல்ல</button></div></div>`; }).join('');
+}
+function paySheet(p) {
+  const accs = St.S.data.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind));
+  const def = accs.find((a) => a.currency === 'INR' && (!p.area || a.area === p.area)) || accs.find((a) => a.currency === 'INR') || accs[0];
+  sheet(`✅ ${p.name} ${p.what}`, form([
+    { k: 'amount', label: 'தொகை (account currency-ல)', type: 'number', val: p.amount, req: true },
+    { k: 'account', label: p.dir === 'in' ? 'எந்த account-க்கு வந்துச்சு' : 'எந்த account-ல இருந்து', type: 'select', opts: [...accs.map((a) => [a.id, `${a.name} (${a.currency})`]), [0, 'Account இல்லாம']], val: def ? def.id : 0 },
+    { k: 'date', label: 'தேதி', type: 'date', val: today() },
+    { k: 'entry', label: 'Entry', type: 'select', opts: [['yes', p.dir === 'in' ? 'வரவு entry போடு (account கூடும்)' : 'செலவு entry போடு (account குறையும்)'], ['no', 'ஏற்கனவே SMS / statement-ல entry இருக்கு — paid மட்டும்']], val: 'yes' },
+  ], async (v) => {
+    if (v.entry === 'no') { if (p.kind === 'debt') { const d = St.S.data.debts.find((x) => x.id === p.id); St.payDebtOnly(d, v.date); await St.save(['debts']); } else { St.S.data.dues.find((x) => x.id === p.id).paid = 1; await St.save(['dues']); } }
+    else await St.markPaid(p.kind, p.id, { account: Number(v.account), amount: Number(v.amount), date: v.date });
+    closeSheet(); toast(p.dir === 'in' ? '✅ வரவு சேர்ந்தது' : '✅ செலவு entry சேர்ந்தது'); await refresh();
+  }, '✅ Confirm'));
+}
 function accountsCard() {
   const accs = St.S.data.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind));
   if (!accs.length) return '';
@@ -233,7 +256,7 @@ function summaryCard() {
 async function home() {
   const tx = await list('txns'); const m = O.month; const nw = O.networth;
   const card = (k, l) => `<div class="stat"><div class="l">${l}</div><div class="small pos">+${money(m.areas[k].in)}</div><div class="small neg">-${money(m.areas[k].out)}</div><div class="v ${cls(m.areas[k].net)}">${money(m.areas[k].net)}</div></div>`;
-  return `<h2>இன்னைக்கு</h2>${O.alerts.length ? O.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join('') : '<div class="alert green">அவசரமா ஒன்னும் இல்லை Boss ✅</div>'}
+  return `<h2>இன்னைக்கு</h2>${payAsk()}${O.alerts.length ? O.alerts.map((a) => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join('') : '<div class="alert green">அவசரமா ஒன்னும் இல்லை Boss ✅</div>'}
   <div class="grid2" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
    <div class="card" style="margin:0" ${act(() => curList('QAR'))}><div class="muted small">🇶🇦 கத்தார் (QAR)</div><div class="big">QAR ${fmt(O.split.qar.cash)}</div><div class="muted small">கையில / bank-ல இருப்பு</div><div class="small neg">இந்த மாசம் செலவு QAR ${fmt(O.split.qar.out)}</div><div class="small pos">வந்தது QAR ${fmt(O.split.qar.in)}</div><div class="muted small">👆 tap: QAR செலவு list</div></div>
    <div class="card" style="margin:0" ${act(() => curList('INR'))}><div class="muted small">🇮🇳 இந்தியா (₹)</div><div class="big ${cls(O.split.inr.net)}">₹${fmt(O.split.inr.net)}</div><div class="muted small">India net worth</div><div class="small">Account-ல ₹${fmt(O.split.inr.cash)}</div><div class="small neg">இந்த மாசம் செலவு ₹${fmt(O.split.inr.out)}</div><div class="small pos">வந்தது ₹${fmt(O.split.inr.in)}</div><div class="muted small">👆 tap: விவரம்</div></div>

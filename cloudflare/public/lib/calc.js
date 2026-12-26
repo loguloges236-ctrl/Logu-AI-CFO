@@ -345,7 +345,9 @@ export function buildAlerts(ctx) {
   const day = +today.slice(8, 10);
   for (const d of debts) if (d.balance > 0 && d.emi > 0) {
     let diff = d.due_day - day; if (diff < 0) { const dim = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 0)).getUTCDate(); diff += dim; }
-    if (diff <= prefs.alert_emi_days) A.push({ level: diff <= 1 ? 'red' : 'yellow', key: `emi:${d.id}:${today.slice(0, 7)}`, text: `EMI ${d.name} ₹${fmt(d.emi)} — ${diff === 0 ? 'இன்னைக்கு' : diff + ' நாள்ல'} due` });
+    const forM = d.due_day >= day ? today.slice(0, 7) : new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 1)).toISOString().slice(0, 7); // month of the coming due
+    if (d.paid_m && d.paid_m >= forM) continue; // already confirmed paid
+    if (diff <= prefs.alert_emi_days && diff > 0) A.push({ level: diff <= 1 ? 'red' : 'yellow', key: `emi:${d.id}:${today.slice(0, 7)}`, text: `EMI ${d.name} ₹${fmt(d.emi)} — ${diff === 0 ? 'இன்னைக்கு' : diff + ' நாள்ல'} due` });
   }
   for (const u of dues) if (!u.paid) {
     const diff = daysBetween(today, u.due_date);
@@ -434,4 +436,25 @@ export function summaryText(s, { short = false } = {}) {
     ...(short ? s.advice.slice(0, 2) : s.advice),
   ];
   return lines.join('\n');
+}
+
+// ---------- scheduled payments that are due and not yet confirmed ----------
+const dimOf = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+// the month whose EMI a payment on `date` settles: on / after this month's due day → this month, earlier → last month
+export function payCycle(debt, date) {
+  const y = +date.slice(0, 4), m = +date.slice(5, 7), dd = +date.slice(8, 10); const due = Math.min(debt.due_day || 5, dimOf(y, m));
+  if (dd >= due - 7) return date.slice(0, 7); // paid a few days early still counts for this month
+  const p = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7); return p;
+}
+export function pendingPays(d, today) {
+  const out = []; const y = +today.slice(0, 4), m = +today.slice(5, 7), dd = +today.slice(8, 10); const thisM = today.slice(0, 7);
+  for (const x of d.debts || []) {
+    if (!(x.balance > 0 && x.emi > 0 && x.due_day)) continue;
+    const dueThis = Math.min(x.due_day, dimOf(y, m)); let cyc = thisM; let dueDate = `${thisM}-${String(dueThis).padStart(2, '0')}`;
+    if (dd < dueThis) { if (!x.paid_m) continue; const p = new Date(Date.UTC(y, m - 2, 1)); cyc = p.toISOString().slice(0, 7); dueDate = `${cyc}-${String(Math.min(x.due_day, dimOf(p.getUTCFullYear(), p.getUTCMonth() + 1))).padStart(2, '0')}`; }
+    if (x.paid_m && x.paid_m >= cyc) continue;
+    out.push({ kind: 'debt', id: x.id, name: x.name, what: isInterestOnly(x) ? 'வட்டி' : 'EMI', amount: x.emi, currency: 'INR', due: dueDate, dir: 'out', area: x.area });
+  }
+  for (const u of d.dues || []) if (!u.paid && u.due_date && u.due_date <= today) out.push({ kind: 'due', id: u.id, name: u.party, what: u.kind === 'receivable' ? 'வர வேண்டியது' : 'கொடுக்க வேண்டியது', amount: u.amount, currency: 'INR', due: u.due_date, dir: u.kind === 'receivable' ? 'in' : 'out' });
+  return out.sort((a, b) => a.due.localeCompare(b.due));
 }

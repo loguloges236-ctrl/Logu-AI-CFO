@@ -6,7 +6,7 @@ import { parseBankSms } from './text.js';
 export const TABLES = {
   txns: { chunk: true, fields: { date: 'date', area: ['personal', 'business', 'trading'], kind: ['out', 'in'], amount: 'num', currency: ['INR', 'QAR'], category: 'text', note: 'text', account: 'int' } },
   assets: { fields: { name: 'text!', area: ['personal', 'business', 'trading'], kind: ['savings', 'cash', 'emergency', 'fd', 'liquid_mf', 'equity_mf', 'stocks', 'gold', 'trading_capital', 'other'], value: 'num', currency: ['INR', 'QAR'], last4: 'text', note: 'text' } },
-  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', type: ['emi', 'interest_only'], repay: ['lump', 'part'], due_day: 'int', area: ['personal', 'business', 'trading'], last4: 'text', payee: 'text', note: 'text' } },
+  debts: { fields: { name: 'text!', balance: 'num', rate: 'num', emi: 'num', type: ['emi', 'interest_only'], repay: ['lump', 'part'], due_day: 'int', paid_m: 'text', area: ['personal', 'business', 'trading'], last4: 'text', payee: 'text', note: 'text' } },
   goals: { fields: { name: 'text!', target: 'num', target_date: 'date', saved: 'num', priority: 'int', inflation: 'num' } },
   items: { fields: { name: 'text!', unit: 'text', qty: 'num', cost: 'num', price: 'num', reorder_level: 'num', gst_rate: 'num' } },
   stock_moves: { chunk: true, fields: { item_id: 'int', date: 'date', kind: ['sell', 'buy', 'adjust'], qty: 'num', rate: 'num', party: 'text', note: 'text' } },
@@ -273,7 +273,7 @@ export async function processInbox() {
           const at = Date.parse(it.ts || '') || Date.now(); // when this SMS / mail reached the server
           if (acc && (s.balance === null || s.balance === undefined) && (!acc.bal_date || !v.date || v.date > acc.bal_date || (v.date === acc.bal_date && acc.bal_ts && at > acc.bal_ts))) { acc.value = Math.round((acc.value + (s.kind === 'in' ? s.amount : -s.amount)) * 100) / 100; balAdj = acc.id; dirty.push('assets'); }
           const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ...(balAdj ? { bal_adj: balAdj } : {}), ext: key, ext2: tkey, last4: s.last4 || '' } }); dirty.push(...r.dirty); n++;
-          if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); dirty.push('debts'); }
+          if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); debt.paid_m = C.payCycle(debt, v.date || todayQ()); dirty.push('debts'); }
           if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) {
             // the bank sends no alert for small UPI payments (under ₹500): the gap between what we tracked and the bank's balance is those
             if (acc.bal_ts) { const expect = acc.value + (s.kind === 'in' ? s.amount : -s.amount); const gap = Math.round((s.balance - expect) * 100) / 100;
@@ -393,3 +393,26 @@ export async function freshStart(balances) {
   await save(['meta', 'assets']);
 }
 export async function undoFresh() { S.data.meta.fresh = S.data.meta.fresh?.prev || null; await save(['meta']); }
+
+// ---------- "கொடுத்தாச்சா?" — scheduled payments ask until answered ----------
+// Yes → an expense (or income) entry on the chosen account, the loan / due is marked paid. No → keeps asking.
+export async function markPaid(kind, id, { account, amount, date, note }) {
+  const dirty = []; const extra = {}; const amt = Number(amount); if (!(amt > 0)) throw new Error('தொகை சரியா போடுங்க');
+  const a = S.data.assets.find((x) => x.id === Number(account)); const cur = a ? a.currency : 'INR';
+  let row;
+  if (kind === 'debt') {
+    const d = S.data.debts.find((x) => x.id === Number(id)); if (!d) throw new Error('கடன் இல்லை');
+    payDebt(d, C.toInr(amt, cur, fxNow())); d.paid_m = C.payCycle(d, date); dirty.push('debts');
+    row = { date, area: d.area || 'personal', kind: 'out', amount: amt, currency: cur, category: 'emi', note: note || `${C.isInterestOnly(d) ? 'வட்டி' : 'EMI'} ${d.name}`, account: a ? a.id : 0 };
+  } else {
+    const u = S.data.dues.find((x) => x.id === Number(id)); if (!u) throw new Error('இல்லை');
+    u.paid = 1; dirty.push('dues');
+    row = { date, area: 'personal', kind: u.kind === 'receivable' ? 'in' : 'out', amount: amt, currency: cur, category: u.kind === 'receivable' ? 'received' : 'due', note: note || u.party, account: a ? a.id : 0 };
+  }
+  row = clean('txns', row); row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); row.source = 'manual';
+  if (a) { a.value = Math.round((a.value + (row.kind === 'in' ? amt : -amt)) * 100) / 100; extra.bal_adj = a.id; dirty.push('assets'); }
+  pushRow('txns', row, dirty, extra);
+  await save(dirty);
+}
+// already entered from SMS / statement: only mark this month's EMI as paid (balance not touched again)
+export function payDebtOnly(d, date) { if (d) d.paid_m = C.payCycle(d, date); }

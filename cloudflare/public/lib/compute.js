@@ -39,10 +39,14 @@ export function upcomingNotes(d, o, t, days = 35) {
     const day = C.addDays(t, i); const dn = +day.slice(8, 10);
     for (const x of d.debts) if (x.balance > 0 && x.emi > 0) {
       if (dn === x.due_day) add(day, `இன்னைக்கு ${C.isInterestOnly(x) ? 'வட்டி' : 'EMI'}: ${x.name} ₹${C.fmt(x.emi)}`);
+      // after the due day, ask every day until it is confirmed in the app (up to 10 days)
+      const due = Math.min(x.due_day, new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0)).getUTCDate());
+      if (dn > due && dn <= due + 10 && !(x.paid_m && x.paid_m >= day.slice(0, 7))) add(day, `${x.name} ${C.isInterestOnly(x) ? 'வட்டி' : 'EMI'} ₹${C.fmt(x.emi)} கொடுத்தாச்சா? App-ல ✅ சொல்லுங்க`);
       if (C.addDays(day, o.prefs.alert_emi_days).slice(8, 10) === String(x.due_day).padStart(2, '0')) add(day, `${o.prefs.alert_emi_days} நாள்ல EMI: ${x.name} ₹${C.fmt(x.emi)}`);
     }
     if (dn === o.prefs.gst_due_day - 2) add(day, `GST filing 2 நாள்ல (${o.prefs.gst_due_day}ம் தேதி)`);
   }
+  for (const u of d.dues) if (!u.paid && u.due_date < t) for (let i = 0; i <= 10; i++) add(C.addDays(t, i), `${u.party} ₹${C.fmt(u.amount)} ${u.kind === 'receivable' ? 'வந்துச்சா?' : 'கொடுத்தாச்சா?'} App-ல ✅ சொல்லுங்க`);
   for (const u of d.dues) if (!u.paid) { add(C.addDays(u.due_date, -1), `நாளைக்கு: ${u.party} ₹${C.fmt(u.amount)} ${u.kind === 'receivable' ? 'வரணும்' : 'கொடுக்கணும்'}`); add(u.due_date, `இன்னைக்கு due: ${u.party} ₹${C.fmt(u.amount)}`); }
   if (o.tax.advance_tax_next) add(C.addDays(o.tax.advance_tax_next.date, -3), `Advance tax ${o.tax.advance_tax_next.date} (${o.tax.advance_tax_next.cumulative})`);
   const top = o.alerts.filter((a) => a.level !== 'green').slice(0, 2).map((a) => a.text);
