@@ -219,6 +219,7 @@ function billEditor() {
   return `<div class="seg">${Object.entries(B.BILL_TYPES).map(([k, v]) => `<button class="${BILL.type === k ? '' : 'sec'}" ${act(() => { BILL.type = k; BILL.gst = k !== 'cash'; if (!BILL.paid) BILL.pay = k === 'cash' ? 'full' : 'credit'; render(); })}>${esc(v.ta.split(' (')[0])}</button>`).join('')}</div>
   ${(BILL.dc || []).length ? `<div class="alert green" style="margin-top:6px">🚚 Challan ${esc(BILL.dc.map((id) => D().bill.find((x) => x.id === id)?.no || '').join(', '))}-ஓட இணைஞ்சது — அந்த qty-க்கு stock மறுபடி குறையாது <button class="sec" style="padding:2px 8px" ${act(() => { BILL.dc = []; render(); })}>✕</button></div>` : ''}
   <div class="seg" style="margin-top:6px"><button class="${gstOn() ? '' : 'sec'}" ${act(() => { BILL.gst = true; render(); })}>✅ GST போடு</button><button class="${gstOn() ? 'sec' : ''}" ${act(() => { BILL.gst = false; render(); })}>❌ GST வேணாம்</button></div>
+  <div class="card"><div class="grid2"><label class="small">📅 Bill தேதி<input id="bdate" type="date" value="${esc(BILL.date)}"></label>${BILL.editId ? `<div class="small">Bill no<div style="padding:10px 0"><b>${esc(BILL.no)}</b></div></div>` : `<label class="small">Bill no (manual)<input id="bno" placeholder="தானா வரும்" value="${esc(BILL.no)}"></label>`}</div></div>
   <div class="card"><label class="small muted">1️⃣ Customer</label>
   <input id="bcust" list="custlist" placeholder="பெயர் / mobile type பண்ணுங்க" value="${esc(c?.name || BILL.cust_name || '')}"><datalist id="custlist">${D().customer.map((x) => `<option value="${esc(x.name)}">${esc(x.mobile || '')} ${esc(B.CUST_TYPES[x.type] || '')}</option>`).join('')}</datalist>
   ${c ? `<div class="small muted" style="margin-top:4px">${esc(B.CUST_TYPES[c.type] || '')} • பழைய பாக்கி ₹${f(bal)}${c.gstin ? ' • GSTIN ' + esc(c.gstin) : ''}${BILL.inter ? ' • IGST' : ''}</div>` : `<button class="sec" style="margin-top:6px" ${act(() => customerSheet(null, (nc) => { BILL.cust = nc.id; render(); }))}>➕ புது customer</button>`}
@@ -231,8 +232,8 @@ function billEditor() {
     <div class="small muted">GST ${l.gst}%${l.hsn ? ' • HSN ' + esc(l.hsn) : ''}</div><div class="small" id="bli${i}">${lineInfo(l)}</div></div>`; }).join('')}</div></div>
   <div class="card" id="btot">${billTotHtml(t)}</div>
   <div class="card"><label class="small muted">3️⃣ Payment</label><div class="seg">${[['credit', '💳 Credit (பாக்கி)'], ['full', '✅ முழுசும் வாங்கியாச்சு'], ['part', '➗ கொஞ்சம்']].map(([k, v]) => `<button class="${payOf() === k ? '' : 'sec'}" ${act(() => { BILL.pay = k; if (k === 'credit') BILL.paid = ''; render(); })}>${v}</button>`).join('')}</div>
-  ${payOf() === 'credit' ? `<div class="small muted" style="margin-top:6px">இன்னும் பணம் வாங்கல — ₹${f(t.total)} customer பாக்கியில சேரும்</div>` : `<div class="grid2" style="margin-top:6px">${payOf() === 'part' ? `<input id="bpaid" type="number" inputmode="decimal" placeholder="வாங்கின ₹" value="${esc(BILL.paid)}">` : `<div class="small" style="align-self:center">₹${f(t.total)} வாங்கியாச்சு</div>`}<select id="bmode">${['cash', 'upi', 'bank', 'cheque'].map((m) => `<option ${BILL.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>`}
-  <details style="margin-top:8px"><summary>மேலும் (தேதி, பழைய / manual bill, note)</summary><div class="grid2" style="margin-top:6px"><input id="bdate" type="date" value="${esc(BILL.date)}"><input id="bno" placeholder="Bill no (manual-ன்னா மட்டும்)" value="${esc(BILL.no)}"></div><label class="small"><input id="bincl" type="checkbox" style="width:auto" ${BILL.inclusive ? 'checked' : ''}> Rate-ல GST சேர்ந்திருக்கு</label><input id="bnote" placeholder="Note" value="${esc(BILL.note)}" style="margin-top:6px"></details></div>
+  ${payOf() === 'credit' ? `<div class="small muted" style="margin-top:6px">இன்னும் பணம் வாங்கல — ₹${f(t.total)} customer பாக்கியில சேரும்</div>` : `<div class="grid2" style="margin-top:6px">${payOf() === 'part' ? `<input id="bpaid" type="number" inputmode="decimal" placeholder="வாங்கின ₹" value="${esc(BILL.paid)}">` : `<div class="small" style="align-self:center">₹${f(t.total)} வாங்கியாச்சு</div>`}<select id="bmode">${['cash', 'upi', 'bank', 'cheque'].map((m) => `<option ${BILL.mode === m ? 'selected' : ''}>${m}</option>`).join('')}</select></div>${BILL.editId ? '' : `<label class="small" style="display:block;margin-top:8px">📅 பணம் வந்த தேதி<input id="bpdate" type="date" value="${esc(BILL.pdate || BILL.date)}"></label>`}`}
+  <details style="margin-top:8px"><summary>மேலும் (note, rate-ல GST)</summary><label class="small"><input id="bincl" type="checkbox" style="width:auto" ${BILL.inclusive ? 'checked' : ''}> Rate-ல GST சேர்ந்திருக்கு</label><input id="bnote" placeholder="Note" value="${esc(BILL.note)}" style="margin-top:6px"></details></div>
   <div class="grid2"><button class="sec" ${act(() => { BILL = null; location.hash = '#bill'; })}>Cancel</button><button ${act(saveBillAny)} ${over && !isAdmin(R()) ? 'disabled' : ''}>✅ Save</button></div>`;
 }
 const lineAmt = (l) => B.r2((Number(l.qty) || 0) * (Number(l.rate) || 0) * (1 - (Number(l.disc) || 0) / 100));
@@ -258,7 +259,7 @@ document.addEventListener('input', (e) => {
     else { l[k] = el.value; const t = box('lt'); if (t) t.value = lineAmt(l) || ''; }
     const info = $('#bli' + i); if (info) info.innerHTML = lineInfo(l); $('#btot').innerHTML = billTotHtml(billCalc()); return;
   }
-  if (el.id === 'bpaid') BILL.paid = el.value; if (el.id === 'bnote') BILL.note = el.value; if (el.id === 'bno') BILL.no = el.value; if (el.id === 'bdate') BILL.date = el.value;
+  if (el.id === 'bpaid') BILL.paid = el.value; if (el.id === 'bnote') BILL.note = el.value; if (el.id === 'bno') BILL.no = el.value; if (el.id === 'bdate') { BILL.date = el.value; const p = $('#bpdate'); if (p && !BILL.pdate) p.value = el.value; } if (el.id === 'bpdate') BILL.pdate = el.value;
 });
 document.addEventListener('change', (e) => {
   const el = e.target; if (!BILL) return;
@@ -267,7 +268,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'bmode') BILL.mode = el.value; if (el.id === 'bincl') { BILL.inclusive = el.checked; render(); }
 });
 async function saveBill() {
-  if (!BILL.lines.length) throw new Error('Item சேருங்க'); if (BILL.lines.some((l) => !(Number(l.qty) > 0))) throw new Error('Qty சரி பாருங்க');
+  if (!BILL.date) throw new Error('Bill தேதி போடுங்க'); if (!BILL.lines.length) throw new Error('Item சேருங்க'); if (BILL.lines.some((l) => !(Number(l.qty) > 0))) throw new Error('Qty சரி பாருங்க');
   const t = billCalc(); const type = B.BILL_TYPES[BILL.type]; const s = setting();
   const no = BILL.no || await St.nextNo(type.series, BILL.type === 'invoice' ? s.prefix || 'LRV' : type.series).catch(() => 'OFF-' + Date.now().toString().slice(-6));
   const c = custOf(BILL.cust);
@@ -285,7 +286,7 @@ async function saveBill() {
   const pay = payOf(); const paid = pay === 'credit' ? 0 : pay === 'full' ? (type.ledger === 1 ? t.total : 0) : Number(BILL.paid) || 0;
   if (pay === 'part' && !(paid > 0)) throw new Error('வாங்கின தொகையை போடுங்க');
   if (pay !== 'credit' && BILL.mode === 'credit') BILL.mode = 'cash';
-  if (paid > 0 && type.ledger === 1 && BILL.cust) await saveRec('payment', { no: await St.nextNo('RCT').catch(() => ''), date: BILL.date, cust: BILL.cust, amount: paid, mode: BILL.mode, bills: [{ bill: id, amt: paid }], dir: 'in' }, '✅ Bill + payment saved');
+  if (paid > 0 && type.ledger === 1 && BILL.cust) await saveRec('payment', { no: await St.nextNo('RCT').catch(() => ''), date: BILL.pdate || BILL.date, cust: BILL.cust, amount: paid, mode: BILL.mode, bills: [{ bill: id, amt: paid }], dir: 'in' }, '✅ Bill + payment saved');
   BILL = null; location.hash = '#bill'; showBill(id);
 }
 
@@ -326,15 +327,16 @@ function shareInv(b, c) {
   window.open(`https://wa.me/${num ? '91' + num : ''}?text=${encodeURIComponent(text)}`, '_blank');
 }
 // edit save: same editor, saves over the old bill (staff edits go to the admin)
-async function saveBillAny() { if (BILL?.editId) { const t = billCalc(); const old = D().bill.find((x) => x.id === BILL.editId); const upd = { ...old, ...t, date: BILL.date, cust: BILL.cust, cust_name: custOf(BILL.cust)?.name || BILL.cust_name || old.cust_name, lines: BILL.lines.map((l) => ({ ...l, qty: Number(l.qty), rate: Number(l.rate), disc: Number(l.disc) || 0 })), note: BILL.note, inter: BILL.inter, type: BILL.type }; delete upd.byRate; await saveRec('bill', upd); BILL = null; location.hash = '#bill'; render(); return; } return saveBill(); }
+async function saveBillAny() { if (BILL?.editId) { if (!BILL.date) throw new Error('Bill தேதி போடுங்க'); const t = billCalc(); const old = D().bill.find((x) => x.id === BILL.editId); const upd = { ...old, ...t, date: BILL.date, cust: BILL.cust, cust_name: custOf(BILL.cust)?.name || BILL.cust_name || old.cust_name, lines: BILL.lines.map((l) => ({ ...l, qty: Number(l.qty), rate: Number(l.rate), disc: Number(l.disc) || 0 })), note: BILL.note, inter: BILL.inter, type: BILL.type }; delete upd.byRate; await saveRec('bill', upd); BILL = null; location.hash = '#bill'; render(); return; } return saveBill(); }
 
 // ---------- payments / receipts ----------
 function paymentSheet(custId = '', billId = '') {
   const c = custOf(custId); const dues = c ? B.billDues(D(), c.id) : [];
   sheet('💰 பணம் வந்துச்சு', `${c ? `<div class="card"><div class="row"><b class="grow">${esc(c.name)}</b><span class="small">இப்போ பாக்கி <b>₹${f(B.customerBalances(D())[c.id] || 0)}</b></span></div></div>` : ''}${form([
     { k: 'cust', label: 'Customer', type: 'select', opts: [['', '— தேர்ந்தெடுங்க —'], ...D().customer.map((x) => [x.id, x.name])], val: custId, full: true },
+    { k: 'date', label: '📅 பணம் வந்த தேதி', type: 'date', req: true, full: true },
     { k: 'amount', label: 'தொகை ₹', type: 'number', req: true, val: billId ? dues.find((d) => d.id === billId)?.due || '' : '' }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['cash', 'upi', 'bank', 'cheque'] },
-    { k: 'date', label: 'தேதி', type: 'date' }, { k: 'ref', label: 'Cheque / UTR no' }, { k: 'note', label: 'Note', full: true }], async (d) => {
+    { k: 'ref', label: 'Cheque / UTR no' }, { k: 'note', label: 'Note', full: true }], async (d) => {
     if (!d.cust) throw new Error('Customer தேர்ந்தெடுங்க'); const amt = Number(d.amount); if (!(amt > 0)) throw new Error('தொகை');
     const same = B.samePay(D(), d.cust, amt, d.date); if (same.length && !confirm(`⚠️ இதே தொகை ஏற்கனவே இருக்கு:\n${same.map((x) => `${x.date} • ₹${f(x.amount)} • ${x.what}`).join('\n')}\n\nஇது வேற பணமா? வேற பணம்னா மட்டும் OK அழுத்துங்க.`)) return;
     const dl = B.billDues(D(), d.cust); let left = amt; const bills = [];
