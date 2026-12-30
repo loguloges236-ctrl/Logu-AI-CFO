@@ -160,6 +160,25 @@ export function billDues(db, custId) {
   for (const b of bills) { const use = Math.min(b.due, free); b.due = r2(b.due - use); free -= use; }
   return bills.filter((b) => b.due > 0.5);
 }
+// every sale bill, app and old books together, with what is still unpaid (money received clears the oldest bill first)
+export function allBills(db) {
+  const by = {}; const out = []; const cn = new Map((db.customer || []).map((c) => [c.id, c]));
+  const push = (x) => { out.push(x); if (x.ledger && cn.has(x.cust)) (by[x.cust] = by[x.cust] || []).push(x); };
+  for (const b of db.bill || []) push({ src: 'app', id: b.id, no: b.no || '', date: b.date || '', cust: b.cust, name: cn.get(b.cust)?.name || b.cust_name || 'Cash', type: b.type, total: Number(b.total) || 0, due: null, ledger: BILL_TYPES[b.type]?.ledger === 1 });
+  const own = new Map(histOf(db, 'customer').map(({ id, h }) => [h.id, id]));
+  for (const h of db.hist || []) if (h.type === 'sale') { const cust = own.get(h.id); const no = (String(h.note || '').match(/bill\s*(?:no\.?\s*)?(\d+(?:-[a-z])?)/i) || [])[1]; push({ src: 'hist', id: h.id, no: no ? `Bill ${no}` : '', date: h.date || '', cust, name: cn.get(cust)?.name || h.party || 'Cash', type: 'old', total: Number(h.amount) || 0, due: null, ledger: true }); }
+  const free = {}; const add = (id, v) => { free[id] = (free[id] || 0) + v; };
+  for (const c of db.customer || []) add(c.id, -(Number(c.opening) || 0));
+  for (const { id, h } of histOf(db, 'customer')) if (h.type === 'receipt') add(id, Number(h.amount) || 0);
+  for (const b of db.bill || []) if (b.type === 'return') add(b.cust, Number(b.total) || 0);
+  const app = new Map(out.filter((x) => x.src === 'app').map((x) => [x.id, x])); const paid = {};
+  for (const p of db.payment || []) { let left = Number(p.amount) || 0; if (p.dir === 'out') { add(p.cust, -left); continue; }
+    for (const a of p.bills || []) { const b = app.get(a.bill); if (b?.ledger && b.cust === p.cust && b.date === p.date) { const use = Math.min(b.total - (paid[b.id] || 0), Number(a.amt) || 0, left); if (use > 0) { paid[b.id] = (paid[b.id] || 0) + use; left -= use; } } } // paid on the spot
+    add(p.cust, left); }
+  for (const [id, l] of Object.entries(by)) { let f = free[id] || 0; l.sort((x, y) => x.date.localeCompare(y.date) || x.no.localeCompare(y.no, undefined, { numeric: true }));
+    for (const b of l) { const need = b.total - (paid[b.id] || 0); const use = Math.max(0, Math.min(need, f)); f -= use; b.due = need - use < 0.99 ? 0 : r2(need - use); } }
+  return out.sort((x, y) => y.date.localeCompare(x.date) || y.no.localeCompare(x.no, undefined, { numeric: true }));
+}
 export const ageDays = (date, t = today()) => Math.round((Date.parse(t) - Date.parse(date)) / 86400000);
 export function ageing(dues, t = today()) {
   const out = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 };

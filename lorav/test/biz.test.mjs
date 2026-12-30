@@ -148,3 +148,9 @@ test('party check finds money entered twice and more received than billed', () =
   assert.equal(B.samePay(db, 'c1', 500, '2026-05-11').length, 2); assert.equal(B.samePay(db, 'c1', 500, '2026-07-12').length, 0);
   db.hist[1].nodup = true; db.payment[0].nodup = true; assert.deepEqual(B.partyProblems(db).c1.map((x) => x.k), ['over']);
 });
+test('all bills: old books and app bills together, oldest bill cleared first', () => {
+  const db = { customer: [{ id: 'c1', name: 'Test Shop', opening: 100 }], hist: [{ id: 'h1', type: 'sale', party: 'Test Shop', date: '2026-07-01', amount: 1000, note: 'Bill 79' }, { id: 'h2', type: 'sale', party: 'Test Shop', date: '2026-08-01', amount: 500, note: 'Bill 110' }, { id: 'h3', type: 'receipt', party: 'Test Shop', date: '2026-09-01', amount: 1200 }, { id: 'h4', type: 'sale', party: 'Nobody', date: '2026-07-02', amount: 50 }],
+    bill: [{ id: 'b1', type: 'cash', no: 'C1', cust: 'c1', date: '2026-12-01', total: 300 }, { id: 'b2', type: 'cash', no: 'C2', cust: 'c1', date: '2026-12-05', total: 200 }], payment: [{ id: 'p1', cust: 'c1', date: '2026-12-05', amount: 200, bills: [{ bill: 'b2', amt: 200 }] }] };
+  const l = Object.fromEntries(B.allBills(db).map((x) => [x.id, x])); assert.equal(l.h1.due, 0); assert.equal(l.h1.no, 'Bill 79'); assert.equal(l.h2.due, 400); assert.equal(l.b1.due, 300); assert.equal(l.b2.due, 0); assert.equal(l.h4.due, null);
+  assert.equal(l.h2.due + l.b1.due, B.customerBalances(db).c1);
+});

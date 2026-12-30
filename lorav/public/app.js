@@ -195,11 +195,21 @@ let BILL = null;
 function billPage() {
   const sub = location.hash.split('/')[1];
   if (sub === 'new' || BILL) { if (!BILL) newBill(); return billEditor(); }
-  const q = (Q.bill || '').toLowerCase();
-  const list = [...D().bill].sort(byDate).filter((b) => !q || [b.no, b.cust_name, b.date, String(b.total)].some((x) => String(x || '').toLowerCase().includes(q)));
+  const q = (Q.bill || '').toLowerCase().trim(); const all = B.allBills(D()); const ms = [...new Set([B.today().slice(0, 7), ...all.map((b) => b.date.slice(0, 7))])].filter(Boolean).sort().reverse();
+  if (!Q.bm || (Q.bm !== 'all' && !ms.includes(Q.bm))) Q.bm = ms.find((m) => all.some((b) => b.date.startsWith(m))) || ms[0];
+  const wide = !!q || Q.bm === 'all'; const hit = (b) => !q || b.name.toLowerCase().replace(/th/g, 't').includes(q.replace(/th/g, 't')) || [b.no, b.date, monTa(b.date.slice(0, 7)), String(b.total)].some((x) => String(x || '').toLowerCase().includes(q));
+  const inM = all.filter((b) => (wide || b.date.startsWith(Q.bm)) && hit(b)); const list = Q.bdue && money() ? inM.filter((b) => b.due > 0) : inM; const at = ms.indexOf(Q.bm);
+  const sum = (l) => { const x = l.filter((b) => b.ledger); return { n: x.length, t: x.reduce((a, b) => a + b.total, 0), d: x.reduce((a, b) => a + (b.due || 0), 0) }; };
+  const row = (b) => `<div class="row" ${b.src === 'app' ? act(() => showBill(b.id)) : can('hist') ? act(() => { const h = D().hist.find((x) => x.id === b.id); if (h) oldEntrySheet(h, h.party || b.name); }) : ''}><div class="grow"><div class="t">${esc(b.name)}</div><div class="muted small">${esc(b.no || 'பழைய bill')} • ${b.date.split('-').reverse().join('-')}${b.src === 'app' && b.type !== 'invoice' ? ' • ' + esc((B.BILL_TYPES[b.type]?.ta || b.type).split(' (')[0]) : ''}${b.src === 'app' && St.S.pendingApproval.has(b.id) ? ' • ✋' : ''}</div></div><div style="text-align:right"><b>₹${f(b.total)}</b>${!money() || !b.ledger ? '' : b.due === null ? '' : b.due > 0 ? `<div class="small neg">பாக்கி ₹${f(b.due)}</div>` : '<div class="small pos">✅ வந்தது</div>'}</div></div>`;
+  const shown = list.slice(0, Q.billAll || !wide ? 2000 : 60); const groups = [...new Set(shown.map((b) => b.date.slice(0, 7)))]; const S0 = sum(list);
+  const go = (k) => act(() => { Q.bm = ms[k]; render(); });
   return `<a class="btn" style="display:block;text-align:center;text-decoration:none;margin-bottom:10px" href="#bill/new">➕ புது Bill</a>${can('bill') ? `<button class="sec" style="width:100%;margin-bottom:10px" ${act(() => pickFile('.pdf,application/pdf,image/*', (fl) => invoiceFromPdf(fl, 'sale')))}>📄 Sales invoice PDF / photo-ல இருந்து</button>` : ''}
-  <input id="billq" type="search" placeholder="🔍 bill no / customer / தேதி / தொகை" value="${esc(Q.bill || '')}" style="margin-bottom:8px">
-  <div class="card" id="billlist">${list.slice(0, Q.billAll ? 500 : 20).map(billRow).join('') || '<div class="muted">இல்லை</div>'}${list.length > 20 && !Q.billAll ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => { Q.billAll = 1; render(); })}>📋 View all (${list.length})</button>` : ''}</div>`;
+  <input id="billq" type="search" placeholder="🔍 customer / bill no / தொகை (எல்லா மாசமும்)" value="${esc(Q.bill || '')}" style="margin-bottom:8px">
+  <div id="billlist">${q ? '' : `<div style="display:flex;gap:6px;margin-bottom:8px"><button class="sec" aria-label="முந்தின மாசம்" ${wide || at >= ms.length - 1 ? 'disabled' : go(at + 1)}>◀</button><select id="billm" aria-label="மாசம்" style="flex:1;text-align:center">${ms.map((m) => `<option value="${m}" ${m === Q.bm ? 'selected' : ''}>📅 ${monTa(m)}</option>`).join('')}<option value="all" ${Q.bm === 'all' ? 'selected' : ''}>📚 எல்லா மாசமும்</option></select><button class="sec" aria-label="அடுத்த மாசம்" ${wide || at <= 0 ? 'disabled' : go(at - 1)}>▶</button></div>`}
+  <div class="grid2"><div class="stat"><div class="l">${S0.n} bills — மொத்தம்</div><div class="v">₹${f(S0.t)}</div></div>${money() ? `<div class="stat"><div class="l">இதுல பாக்கி</div><div class="v ${S0.d > 0 ? 'neg' : 'pos'}">₹${f(S0.d)}</div></div>` : ''}</div>
+  ${money() ? `<div class="seg" style="margin-top:8px"><button class="${Q.bdue ? 'sec' : ''}" ${act(() => { Q.bdue = 0; render(); })}>எல்லா bill</button><button class="${Q.bdue ? '' : 'sec'}" ${act(() => { Q.bdue = 1; render(); })}>🔴 பாக்கி மட்டும்</button></div>` : ''}
+  ${groups.map((m) => { const g = shown.filter((b) => b.date.startsWith(m)); const x = sum(list.filter((b) => b.date.startsWith(m))); return `${wide ? `<h3 style="display:flex;gap:8px"><span class="grow">📅 ${monTa(m)}</span><span>${x.n} • ₹${f(x.t)}</span></h3>` : ''}<div class="card">${g.map(row).join('')}</div>`; }).join('') || '<div class="card muted">Bill இல்லை</div>'}
+  ${list.length > shown.length ? `<button class="sec" style="width:100%;margin-top:8px" ${act(() => { Q.billAll = 1; render(); })}>📋 எல்லாம் காட்டு (${list.length})</button>` : ''}</div>`;
 }
 function newBill(draft = {}) {
   const s = setting();
@@ -890,6 +900,7 @@ function gstSheet(ym = B.today().slice(0, 7)) {
   <h3>GSTR-2B match</h3><p class="small muted">GST portal-ல இருந்து GSTR-2B JSON download பண்ணி இங்க போடுங்க.</p><input type="file" id="g2b" accept=".json,application/json"><div id="g2bout"></div>`);
 }
 document.addEventListener('change', async (e) => {
+  if (e.target.id === 'billm') { Q.bm = e.target.value; render(); return; }
   if (e.target.id === 'gstym') { gstSheet(e.target.value); return; }
   if (e.target.id === 'g2b' && e.target.files[0]) {
     try { const m = B.match2b(D(), JSON.parse(await e.target.files[0].text())); const li = (x) => `<div class="row small"><span class="grow">${esc(x.supplier)} • ${esc(x.no)}</span><b>₹${f(x.val ?? x.portal)}</b></div>`;
