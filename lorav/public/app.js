@@ -423,6 +423,7 @@ function dupSheet() {
 }
 function stockPage() {
   return `<div class="grid2" style="margin-bottom:10px">${can('item') ? `<button ${act(() => itemSheet(null))}>➕ புது Item</button>` : ''}${can('stockmove') ? `<button class="sec" ${act(() => stockSheet())}>📦 Stock உள்ள / வெளிய</button>` : ''}${can('stockcount') ? `<button class="sec" ${act(() => countSheet())}>🔢 Stock எண்ணி போடு</button>` : ''}${can('item') ? `<button class="sec" ${act(() => importPick('item'))}>📥 Excel / PDF import</button>` : ''}<button class="sec" ${act(labelsSheet)}>🏷️ QR labels</button></div>
+  ${money() && noCostItems().length ? `<div class="alert yellow" ${act(noCostSheet)} style="margin-bottom:8px">🟡 ${noCostItems().length} items-க்கு landed cost இல்லை — அந்த sale-க்கு profit கணக்காகாது. 👉 பார்</div>` : ''}
   ${can('item') && unitBad().length ? `<div class="alert yellow" ${act(unitFixSheet)} style="margin-bottom:8px">🟡 ${unitBad().length} items-ல stock எண்ணிக்கை "Unit"-ல போயிருக்கு (உதா: "${esc(unitBad()[0].unit)}") — அதனால stock மைனஸ்-ஆ தெரியுது. 👉 சரி பண்ணு</div>` : ''}
   ${can('item') && dupGroups().length ? `<div class="alert yellow" ${act(dupSheet)} style="margin-bottom:8px">🟡 ${dupGroups().reduce((n, g) => n + g.length - 1, 0)} items ஒரே பெயர்ல திரும்ப திரும்ப இருக்கு — <b>🧹 சரி பண்ணு</b></div>` : ''}
   <input id="itemq" type="search" placeholder="🔍 item / HSN / barcode" value="${esc(Q.item || '')}" style="margin-bottom:8px"><div class="card" id="itemlist2">${itemRows()}</div>
@@ -703,6 +704,12 @@ async function histImport(file) {
   <button style="width:100%;margin-top:8px" ${act(async () => { const pick = ticked('hick'); if (!pick.length) throw new Error('ஒன்னையாவது ✔ tick பண்ணுங்க'); await St.saveMany('hist', pick.map((k) => ({ ...fresh[k], id: St.newId() }))); closeSheet(); toast(`✅ ${pick.length} சேர்ந்தது`); render(); })}>✅ Tick பண்ணினதை சேர் (<span class="hick-n">0</span>)</button>`);
 }
 
+// items with no landed cost yet (profit cannot be worked out for them)
+const noCostItems = () => { const cs = costs(); return D().item.filter((i) => !(cs[i.id] > 0)); };
+function noCostSheet() {
+  const st = B.stockOf(D());
+  sheet('🟡 Landed cost இல்லாத items', `<p class="small muted">இவங்களுக்கு Purchase போட்டா தானா வரும். இல்லன்னா item-ஐ tap பண்ணி "Landed cost ₹" box-ல போடுங்க, அல்லது landed cost Excel-ஐ 📥 import பண்ணுங்க.</p><div class="card">${noCostItems().map((i) => `<div class="row small" ${act(() => itemSheet(i))} style="cursor:pointer"><span class="grow">${esc(i.name)}</span><span class="muted">stock ${f(st[i.id] || 0)}</span><span>›</span></div>`).join('')}</div>`);
+}
 // ---------- items whose stock count went into the Unit box ----------
 const unitBad = () => D().item.filter((i) => B.unitFix(i.unit));
 function unitFixSheet() {
