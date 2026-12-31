@@ -227,13 +227,23 @@ function paySheet(p) {
     closeSheet(); toast(p.dir === 'in' ? '✅ வரவு சேர்ந்தது' : '✅ செலவு entry சேர்ந்தது'); await refresh();
   }, '✅ Confirm'));
 }
+// 🔍 how the app reached this account's balance: every entry that moved it, newest first, with the running balance; likely double entries flagged
+function balWhySheet(a) {
+  const D = St.S.data; const moves = D.txns.filter((t) => t.bal_adj === a.id).sort((x, y) => String(y.date).localeCompare(String(x.date)) || y.id - x.id);
+  const sgn = (t) => (t.kind === 'in' ? 1 : -1) * t.amount; const sym = (n) => (n < 0 ? '-' : '') + (a.currency === 'QAR' ? 'QAR ' : '₹') + fmt(Math.abs(n));
+  const dup = (t) => moves.some((o) => o !== t && o.kind === t.kind && Math.abs(o.amount - t.amount) < 0.01 && Math.abs(Date.parse(o.date) - Date.parse(t.date)) <= 2 * 864e5);
+  let run = a.value; const rows = moves.map((t) => { const r = `<div class="row small" style="align-items:flex-start${dup(t) ? ';background:rgba(245,158,11,.12);border-radius:8px' : ''}"><span class="grow">${t.date} • ${esc(t.note || t.category || '')}<div class="muted">${{ sms: '📩 SMS', mail: '📧 Mail', manual: '✍️ கையால', chat: '💬 Chat', photo: '📷 Photo' }[t.source] || t.source}${dup(t) ? ' • <b style="color:#f59e0b">👯 ரெண்டு தடவை?</b>' : ''} • அப்போ balance ${sym(run)}</div></span><b class="${t.kind === 'in' ? 'pos' : 'neg'}">${t.kind === 'in' ? '+' : '−'}${fmt(t.amount)}</b>${del('txns', t.id)}</div>`; run -= sgn(t); return r; }).join('');
+  sheet(`🔍 ${a.name} — balance எப்படி வந்துச்சு`, `<div class="muted small">இப்போ app-ல: <b>${sym(a.value)}</b>${a.bal_date ? ` • கடைசியா balance போட்டது ${a.bal_date}` : ''}. கீழ இருக்குற ஒவ்வொரு entry-யும் balance-ஐ மாத்தினது. 👯 மஞ்சள் = ஒரே தொகை 2 நாளுக்குள்ள ரெண்டு தடவை — ஒன்னு duplicate-ஆ இருக்கலாம்; ✕ அழுத்தினா அந்த entry போய் balance திரும்ப சரியாகும்.</div>
+  <div class="card" style="margin-top:8px">${rows || '<div class="muted">Balance போட்டதுக்கு அப்புறம் எதுவும் மாத்தல</div>'}<div class="row small"><span class="grow muted">இதுக்கு முன்னாடி நீங்க போட்ட balance</span><b>${sym(run)}</b></div></div>
+  <button class="sec" style="width:100%;margin-top:8px" ${act(() => { closeSheet(); setBalSheet(a); })}>✏️ உண்மையான balance போடு</button>`);
+}
 function accountsCard() {
   const accs = St.S.data.assets.filter((a) => ['savings', 'cash', 'emergency'].includes(a.kind));
   if (!accs.length) return '';
   const sym = (n, c) => (n < 0 ? '-' : '') + (c === 'QAR' ? 'QAR ' : '₹') + fmt(Math.abs(n));
   const tot = (c) => accs.filter((a) => a.currency === c).reduce((x, a) => x + a.value, 0);
   const fr = St.S.data.meta.fresh;
-  return `<h2>🏦 Bank accounts</h2>${fr ? `<div class="muted small" style="margin:-4px 0 8px">🔄 ${fr.date} முதல் கணக்கு • <a href="#" ${act(async () => { if (!confirm('பழைய entries-ஐயும் மறுபடி கணக்குல சேர்க்கவா?')) return; await St.undoFresh(); toast('↩️ பழைய கணக்கு'); await refresh(); })}>↩️ undo</a></div>` : ''}<button class="sec" style="width:100%;margin-bottom:8px" ${act(freshSheet)}>🔄 இன்னைல இருந்து புதுசா ஆரம்பி</button><div class="card">${accs.map((a) => `<div class="row"><div class="grow"><b>${esc(a.name)}</b><div class="muted small">${a.bal_date ? 'balance ' + a.bal_date : 'தேதி இல்லை'}${/^Bank \((INR|QAR)\)$/.test(a.name) ? ' • chat-ல போட்டது' : ''}</div></div><b class="${a.value < 0 ? 'neg' : ''}">${sym(a.value, a.currency)}</b><button class="x" ${act(() => setBalSheet(a))}>✏️</button>${del('assets', a.id)}</div>`).join('')}
+  return `<h2>🏦 Bank accounts</h2>${fr ? `<div class="muted small" style="margin:-4px 0 8px">🔄 ${fr.date} முதல் கணக்கு • <a href="#" ${act(async () => { if (!confirm('பழைய entries-ஐயும் மறுபடி கணக்குல சேர்க்கவா?')) return; await St.undoFresh(); toast('↩️ பழைய கணக்கு'); await refresh(); })}>↩️ undo</a></div>` : ''}<button class="sec" style="width:100%;margin-bottom:8px" ${act(freshSheet)}>🔄 இன்னைல இருந்து புதுசா ஆரம்பி</button><div class="card">${accs.map((a) => `<div class="row"><div class="grow" ${act(() => balWhySheet(a))} style="cursor:pointer"><b>${esc(a.name)}</b><div class="muted small">🔍 ${a.bal_date ? 'balance ' + a.bal_date : 'தேதி இல்லை'}${/^Bank \((INR|QAR)\)$/.test(a.name) ? ' • chat-ல போட்டது' : ''}</div></div><b class="${a.value < 0 ? 'neg' : ''}">${sym(a.value, a.currency)}</b><button class="x" ${act(() => setBalSheet(a))}>✏️</button>${del('assets', a.id)}</div>`).join('')}
   <div class="row"><span class="grow"><b>India மொத்தம்</b></span><b class="${tot('INR') < 0 ? 'neg' : 'pos'}">${sym(tot('INR'), 'INR')}</b></div>${accs.some((a) => a.currency === 'QAR') ? `<div class="row"><span class="grow"><b>Qatar மொத்தம்</b></span><b>${sym(tot('QAR'), 'QAR')}</b></div>` : ''}</div>`;
 }
 
