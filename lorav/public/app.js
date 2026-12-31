@@ -878,13 +878,52 @@ function closingSheet() {
   <p class="small muted">கல்லாவுல இருக்கிற cash-ஐ எண்ணி போடுங்க. வித்தியாசம் இருந்தா Admin-க்கு தெரியும்.</p>${form([{ k: 'counted', label: 'எண்ணின cash ₹', type: 'number', req: true }, { k: 'note', label: 'Note' }], async (d) => {
     await saveRec('cashclose', { date: t, counted: Number(d.counted), note: d.note }); if (expect !== null && Math.abs(Number(d.counted) - expect) > 1) toast(`⚠️ வித்தியாசம் ₹${f(Number(d.counted) - expect)}`); closeSheet(); })}${money() ? closingList() : ''}`);
 }
+// ---------- 👷 staff, salary, advance ----------
+const KIND_TA = { salary: '💰 சம்பளம்', advance: '🤝 Advance', recover: '↩️ Advance கழிச்சது' };
+const monTa2 = (m) => (m ? new Date(m + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }) : '');
+// every staff name: saved staff + people given app access + names already paid
+function staffList() {
+  const m = new Map(); const key = (n) => String(n || '').trim().toLowerCase();
+  for (const x of D().staff || []) if (x.name && !x.left) m.set(key(x.name), { ...x, rec: x });
+  for (const u of USERS || []) if (u.status === 'active' && !u.roles.includes('admin') && !m.has(key(u.name))) m.set(key(u.name), { name: u.name, from: 'app' });
+  for (const p of D().staffpay) if (p.name && !m.has(key(p.name)) && !(D().staff || []).some((x) => key(x.name) === key(p.name) && x.left)) m.set(key(p.name), { name: p.name });
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+function staffSum(name) {
+  const r = D().staffpay.filter((x) => String(x.name).trim().toLowerCase() === String(name).trim().toLowerCase()); const ym = B.today().slice(0, 7);
+  const adv = r.filter((x) => x.kind === 'advance').reduce((a, x) => a + Number(x.amount), 0) - r.filter((x) => x.kind === 'recover').reduce((a, x) => a + Number(x.amount), 0);
+  const month = r.filter((x) => x.kind === 'salary' && (x.month || String(x.date).slice(0, 7)) === ym).reduce((a, x) => a + Number(x.amount), 0);
+  return { r: r.sort(byDate), adv, month };
+}
 function staffPaySheet() {
-  const list = [...D().staffpay].sort(byDate); const names = [...new Set(list.map((x) => x.name))];
-  const sum = names.map((n) => { const r = list.filter((x) => x.name === n); const adv = r.filter((x) => x.kind === 'advance').reduce((a, x) => a + Number(x.amount), 0) - r.filter((x) => x.kind === 'recover').reduce((a, x) => a + Number(x.amount), 0); return { n, adv }; });
-  setTimeout(() => attMonthBox('attsum', B.today().slice(0, 7)), 0);
-  sheet('👷 சம்பளம் / Advance', `<div id="attsum"></div>${sum.map((x) => `<div class="row"><span class="grow">${esc(x.n)}</span><span class="small">Advance மீதி</span><b>₹${f(x.adv)}</b></div>`).join('')}
-  ${form([{ k: 'name', label: 'Staff பெயர்', req: true, list: 'staffnames' }, { k: 'kind', label: 'என்ன', type: 'select', opts: [['salary', 'சம்பளம்'], ['advance', 'Advance குடுத்தது'], ['recover', 'Advance சம்பளத்துல கழிச்சது']] }, { k: 'amount', label: 'தொகை ₹', type: 'number', req: true }, { k: 'mode', label: 'எப்படி', type: 'select', opts: ['cash', 'upi', 'bank'] }, { k: 'date', label: 'தேதி', type: 'date' }, { k: 'note', label: 'Note' }], async (d) => { await saveRec('staffpay', { name: d.name.trim(), kind: d.kind, amount: Number(d.amount), mode: d.kind === 'recover' ? 'credit' : d.mode, date: d.date, note: d.note }); staffPaySheet(); })}<datalist id="staffnames">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
-  <h3>சமீபத்தியது</h3>${list.slice(0, 15).map((x) => `<div class="row small"><span class="grow">${x.date} • ${esc(x.name)} • ${x.kind}</span><b>₹${f(x.amount)}</b></div>`).join('')}`);
+  if (!USERS && isAdmin(R())) St.listUsers().then((u) => { USERS = u; USERS_AT = Date.now(); if (document.querySelector('#sheet h2')?.textContent.includes('சம்பளம்')) staffPaySheet(); }).catch(() => {});
+  const staff = staffList(); const list = [...D().staffpay].sort(byDate); const ym = B.today().slice(0, 7);
+  setTimeout(() => attMonthBox('attsum', ym), 0);
+  sheet('👷 சம்பளம் / Advance', `<div id="attsum"></div>
+  <h3>Staff (${staff.length})</h3><div class="card">${staff.map((x) => { const s = staffSum(x.name); return `<div class="row" ${act(() => staffView(x.name))} style="cursor:pointer"><span class="grow"><b>${esc(x.name)}</b><div class="muted small">${x.salary ? 'மாச சம்பளம் ₹' + f(x.salary) + ' • ' : ''}இந்த மாசம் குடுத்தது ₹${f(s.month)}${s.adv ? ' • Advance மீதி ₹' + f(s.adv) : ''}</div></span><span class="muted">›</span></div>`; }).join('') || '<div class="muted">இன்னும் staff இல்லை — கீழ ➕ புது staff</div>'}</div>
+  <button class="sec" style="width:100%;margin:8px 0" ${act(() => staffEdit(null))}>➕ புது staff சேர்</button>
+  <h3>💸 சம்பளம் / Advance போடு</h3>
+  ${staff.length ? form([{ k: 'name', label: 'Staff', type: 'select', opts: staff.map((x) => x.name), full: true }, { k: 'kind', label: 'என்ன', type: 'select', opts: [['salary', 'சம்பளம்'], ['advance', 'Advance குடுத்தது'], ['recover', 'Advance சம்பளத்துல கழிச்சது']] }, { k: 'month', label: 'எந்த மாச சம்பளம்', type: 'month', val: ym }, { k: 'amount', label: 'தொகை ₹ (காலியா விட்டா மாச சம்பளம்)', type: 'number' }, { k: 'mode', label: 'எப்படி', type: 'select', opts: [['cash', 'Cash'], ['upi', 'UPI'], ['bank', 'Bank']] }, { k: 'date', label: 'குடுத்த தேதி', type: 'date' }, { k: 'note', label: 'Note', full: true }], async (d) => {
+    const st = staff.find((x) => x.name === d.name); const amount = Number(d.amount) || Number(st?.salary) || 0; if (!(amount > 0)) throw new Error('தொகை போடுங்க');
+    await saveRec('staffpay', { name: d.name, kind: d.kind, amount, mode: d.kind === 'recover' ? 'credit' : d.mode, date: d.date || B.today(), month: d.month || String(d.date || B.today()).slice(0, 7), note: d.note || '' }); staffPaySheet(); }) : '<div class="muted small">முதல்ல ➕ புது staff சேர்த்துட்டு சம்பளம் போடுங்க.</div>'}
+  <h3>சமீபத்தியது</h3><div class="card">${list.slice(0, 20).map(payRow).join('') || '<div class="muted">இன்னும் இல்லை</div>'}</div>`);
+}
+const payRow = (x) => `<div class="row small"><span class="grow">${x.date} • <b>${esc(x.name)}</b> • ${KIND_TA[x.kind] || x.kind}${x.kind === 'salary' && x.month ? ' (' + monTa2(x.month) + ')' : ''}<div class="muted">${esc(x.mode || '')}${x.note ? ' • ' + esc(x.note) : ''}</div></span><b>₹${f(x.amount)}</b>${can('staffpay') ? `<button class="x" ${act(() => delRec('staffpay', x.id))}>✕</button>` : ''}</div>`;
+function staffView(name) {
+  const x = staffList().find((s) => s.name === name) || { name }; const s = staffSum(name); const by = {};
+  for (const p of s.r) { const m = p.kind === 'salary' ? p.month || String(p.date).slice(0, 7) : String(p.date).slice(0, 7); (by[m] = by[m] || []).push(p); }
+  sheet(`👷 ${name}`, `<div class="grid2"><div class="stat"><div class="l">மாச சம்பளம்</div><div class="v">${x.salary ? '₹' + f(x.salary) : '—'}</div></div><div class="stat"><div class="l">Advance மீதி</div><div class="v ${s.adv > 0 ? 'neg' : ''}">₹${f(s.adv)}</div></div></div>
+  ${x.mobile ? `<div class="small muted" style="margin:6px 0">📞 ${esc(x.mobile)}${x.join ? ' • சேர்ந்தது ' + x.join : ''}</div>` : ''}
+  <button class="sec" style="width:100%;margin:8px 0" ${act(() => staffEdit(x.rec || { name }))}>✏️ விவரம் மாத்து</button>
+  <h3>மாசம் மாசமா</h3>${Object.keys(by).sort().reverse().map((m) => { const r = by[m]; const sal = r.filter((p) => p.kind === 'salary').reduce((a, p) => a + Number(p.amount), 0); return `<div class="card" style="margin-bottom:8px"><div class="row"><b class="grow">${monTa2(m)}</b><span class="small">சம்பளம் ₹${f(sal)}${x.salary && sal < x.salary ? ` <span class="neg">(₹${f(x.salary - sal)} குறைவு)</span>` : ''}</span></div>${r.map(payRow).join('')}</div>`; }).join('') || '<div class="muted">இன்னும் சம்பளம் போடல</div>'}`);
+}
+function staffEdit(rec) {
+  sheet(rec?.id ? `✏️ ${rec.name}` : '➕ புது staff', form([{ k: 'name', label: 'பெயர்', val: rec?.name || '', req: true, full: true }, { k: 'salary', label: 'மாச சம்பளம் ₹', type: 'number', val: rec?.salary ?? '' }, { k: 'mobile', label: 'Mobile', val: rec?.mobile || '' }, { k: 'join', label: 'சேர்ந்த தேதி', type: 'date', val: rec?.join || '' }, { k: 'role', label: 'வேலை (உதா: Salesman)', val: rec?.role || '' }], async (d) => {
+    const name = d.name.trim(); if (!name) throw new Error('பெயர் போடுங்க');
+    if (!rec?.id && (D().staff || []).some((x) => x.name.trim().toLowerCase() === name.toLowerCase() && !x.left)) throw new Error('இந்த பெயர்ல staff ஏற்கனவே இருக்கு');
+    const old = rec?.name; await saveRec('staff', { ...(rec?.id ? rec : {}), name, salary: Number(d.salary) || 0, mobile: d.mobile || '', join: d.join || '', role: d.role || '' });
+    if (old && old !== name) for (const p of D().staffpay.filter((p) => p.name === old)) await St.save('staffpay', { ...p, name }); // renamed: keep the history with the person
+    staffPaySheet(); }) + (rec?.id ? `<button class="sec" style="width:100%;margin-top:8px" ${act(async () => { if (!confirm(rec.name + ' வேலையை விட்டுட்டாங்களா? List-ல இருந்து மறைக்கும் (பழைய சம்பள கணக்கு அப்படியே இருக்கும்)')) return; await saveRec('staff', { ...rec, left: B.today() }); staffPaySheet(); })}>🚪 வேலையை விட்டுட்டாங்க</button>` : ''));
 }
 // ---------- GST ----------
 function gstSheet(ym = B.today().slice(0, 7)) {

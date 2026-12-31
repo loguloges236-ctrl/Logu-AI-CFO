@@ -16,6 +16,7 @@ export const KINDS = {
   transfer: { cls: 'fin', label: 'Cash / Bank transfer' },
   cashclose: { cls: 'ops', label: 'Cash closing' },
   staffpay: { cls: 'fin', label: 'Salary / advance' },
+  staff: { cls: 'fin', label: 'Staff (சம்பளம்)' },
   finsetting: { cls: 'fin', label: 'Private settings' },
   catalog: { cls: 'ops', label: 'Catalog' },
   hist: { cls: 'fin', label: 'பழைய கணக்கு' },
@@ -24,7 +25,7 @@ export const ROLES = {
   admin: { label: 'Admin', ta: 'Main Admin', write: Object.keys(KINDS), fin: true, counters: true },
   // sees everything the admin sees; cannot give access, change settings, or edit / delete anything without the admin's approval
   coadmin: { label: 'Co-Admin', ta: 'நீங்க பார்க்கிற எல்லாம் பார்க்கலாம்; மாத்த / delete பண்ண உங்க approval வேணும்; access குடுக்க முடியாது', write: Object.keys(KINDS).filter((k) => !['setting', 'finsetting', 'catalog'].includes(k)), fin: true, counters: true },
-  accountant: { label: 'Accountant', ta: 'கணக்கு', write: ['hist', 'item', 'customer', 'supplier', 'bill', 'payment', 'stockmove', 'itemcost', 'purchase', 'expense', 'suppay', 'transfer', 'cashclose', 'staffpay'], fin: true, counters: true },
+  accountant: { label: 'Accountant', ta: 'கணக்கு', write: ['hist', 'item', 'customer', 'supplier', 'bill', 'payment', 'stockmove', 'itemcost', 'purchase', 'expense', 'suppay', 'transfer', 'cashclose', 'staffpay', 'staff'], fin: true, counters: true },
   billing: { label: 'Billing / Sales', ta: 'Bill போடுறவர்', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
   stock: { label: 'Stock keeper', ta: 'Stock பார்ப்பவர்', write: ['item', 'stockmove', 'stockcount'], fin: false, counters: false },
   sales: { label: 'Sales rep / Delivery', ta: 'Field / Delivery', write: ['customer', 'bill', 'payment', 'cashclose'], fin: false, counters: true },
