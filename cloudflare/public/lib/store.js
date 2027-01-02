@@ -111,7 +111,7 @@ export async function loadAll() {
     if (t === 'prefs' || t === 'meta') d[t] = val; else if (Array.isArray(d[t])) d[t].push(...val);
   }
   d.meta.next = d.meta.next || {};
-  S.data = d;
+  S.data = d; recalc();
   try { const fx = await api('/fx'); S.fxRows = fx.rows; S.rateTarget = fx.rate_target; } catch { S.fxRows = []; }
 }
 async function putBlob(name, value) {
@@ -148,7 +148,29 @@ function clean(t, body, partial = false) {
   return out;
 }
 export const fxNow = () => (S.fxRows.length ? S.fxRows[0].qar_inr : { ...C.DEFAULT_PREFS, ...S.data.prefs }.fx_fallback);
-const nextId = (t) => { const n = (S.data.meta.next[t] || (S.data[t].reduce((m, r) => Math.max(m, r.id), 0))) + 1; S.data.meta.next[t] = n; return n; };
+const maxId = (t) => S.data[t].reduce((m, r) => Math.max(m, Number(r.id) || 0), 0);
+// never reuse an id, even when the meta blob (which keeps the counter) did not get saved last time
+const nextId = (t) => { const n = Math.max(S.data.meta.next[t] || 0, maxId(t)) + 1; S.data.meta.next[t] = n; return n; };
+// ---------- balances and stock are worked out from the entries, never added up step by step ----------
+// an account = the balance the bank / owner last gave (base, after entry base_id) + every entry marked for it after that.
+// So a save that half-fails, or the same SMS coming twice, can never take the money off twice.
+const sgn = (t) => (t.kind === 'in' ? 1 : -1) * Number(t.amount || 0);
+export function setBase(a, value, afterId = maxId('txns')) { a.value = Math.round(Number(value) * 100) / 100; a.base = a.value; a.base_id = afterId; }
+export function recalc() {
+  let ch = false;
+  for (const a of S.data.assets) {
+    if (a.base === undefined) { a.base = Number(a.value) || 0; a.base_id = maxId('txns'); ch = true; continue; } // older data: today's value is the starting point
+    const v = Math.round((a.base + S.data.txns.filter((t) => t.bal_adj === a.id && t.id > (a.base_id || 0)).reduce((x, t) => x + sgn(t), 0)) * 100) / 100;
+    if (v !== a.value) { a.value = v; ch = true; }
+  }
+  for (const it of S.data.items) {
+    if (it.base_qty === undefined) { it.base_qty = Number(it.qty) || 0; it.base_mid = maxId('stock_moves'); ch = true; continue; }
+    const q = it.base_qty + S.data.stock_moves.filter((m) => m.item_id === it.id && m.id > (it.base_mid || 0)).reduce((x, m) => x + (m.kind === 'sell' ? -m.qty : m.qty), 0);
+    if (q !== it.qty) { it.qty = q; ch = true; }
+  }
+  return ch;
+}
+export const movesOf = (a) => S.data.txns.filter((t) => t.bal_adj === a.id && t.id > (a.base_id || 0));
 function pushRow(t, row, dirty, extra = {}) { row = { id: nextId(t), ...row, ...extra }; S.data[t].push(row); dirty.push(blobName(t, row), 'meta'); return row; }
 
 // learned "this shop / person = this area" rules (kept inside the encrypted meta blob)
@@ -163,35 +185,38 @@ export async function add(t, body, opts = {}) {
   if (t === 'trades') row.source = 'manual';
   if (t === 'stock_moves') {
     const item = S.data.items.find((i) => i.id === row.item_id); if (!item) throw new Error('Item இல்லை');
-    item.qty += row.kind === 'sell' ? -row.qty : row.qty; if (row.kind === 'buy' && row.rate > 0) item.cost = row.rate; dirty.push('items');
+    if (row.kind === 'buy' && row.rate > 0) item.cost = row.rate; dirty.push('items'); // qty comes from the moves (recalc)
     if (row.kind !== 'adjust' && row.rate > 0) pushRow('txns', { date: row.date, area: 'business', kind: row.kind === 'sell' ? 'in' : 'out', amount: row.qty * row.rate, currency: 'INR', amount_inr: row.qty * row.rate, category: row.kind === 'sell' ? 'sales' : 'purchase', note: `${item.name} × ${row.qty}${row.party ? ' • ' + row.party : ''}`, source: 'stock' }, dirty);
   }
   const extra = { ...(opts.extra || {}) };
   if (t === 'txns' && row.currency === 'QAR' && !row.account && ['manual', 'chat', 'photo'].includes(row.source)) {
     const a = S.data.assets.find((x) => x.name === 'Bank (QAR)') || S.data.assets.find((x) => x.currency === 'QAR' && ['cash', 'savings'].includes(x.kind));
-    if (a) { a.value = Math.round((a.value + (row.kind === 'in' ? row.amount : -row.amount)) * 100) / 100; extra.bal_adj = a.id; dirty.push('assets'); }
+    if (a) { extra.bal_adj = a.id; dirty.push('assets'); }
   }
   const r = pushRow(t, row, dirty, extra);
+  if (t === 'assets') setBase(r, r.value);
+  if (t === 'items') { r.base_qty = Number(r.qty) || 0; r.base_mid = maxId('stock_moves'); }
+  if (recalc()) dirty.push('assets', 'items');
   if (!opts.noSave) await save(dirty);
   return { row: r, dirty };
 }
 export async function update(t, id, body) {
   const row = S.data[t].find((r) => r.id === Number(id)); if (!row) throw new Error('இல்லை');
   const before = blobName(t, row); const oldArea = row.area; const extra = [];
-  const adjA = t === 'txns' && row.bal_adj ? S.data.assets.find((x) => x.id === row.bal_adj) : null; const sign = (r) => (r.kind === 'in' ? 1 : -1) * r.amount;
-  if (adjA) adjA.value -= sign(row);
   Object.assign(row, clean(t, body, true));
-  if (adjA) { adjA.value = Math.round((adjA.value + sign(row)) * 100) / 100; extra.push('assets'); }
+  if (t === 'assets' && body.value !== undefined && body.value !== '') { setBase(row, row.value); row.bal_date = todayQ(); row.bal_ts = Date.now(); } // owner typed the balance: start from it
+  if (t === 'items' && body.qty !== undefined && body.qty !== '') { row.base_qty = Number(row.qty) || 0; row.base_mid = maxId('stock_moves'); }
+  if (recalc()) extra.push('assets', 'items');
   if (t === 'txns') { row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); if (body.area && body.area !== oldArea && learnArea(row.note, body.area)) extra.push('meta'); }
   await save([before, blobName(t, row), ...extra]);
 }
 export async function remove(t, id) {
   const i = S.data[t].findIndex((r) => r.id === Number(id)); if (i < 0) return;
   const row = S.data[t][i]; const dirty = [blobName(t, row)];
-  if (t === 'stock_moves') { const item = S.data.items.find((x) => x.id === row.item_id); if (item) { item.qty -= row.kind === 'sell' ? -row.qty : row.qty; dirty.push('items'); } }
-  if (t === 'txns' && row.bal_adj) { const a = S.data.assets.find((x) => x.id === row.bal_adj); if (a) { a.value = Math.round((a.value - (row.kind === 'in' ? row.amount : -row.amount)) * 100) / 100; dirty.push('assets'); } }
+  if (t === 'stock_moves') dirty.push('items');
+  if (t === 'txns' && row.bal_adj) dirty.push('assets');
   if (t === 'items') { const ms = S.data.stock_moves.filter((m) => m.item_id === row.id); for (const m of ms) dirty.push(blobName('stock_moves', m)); S.data.stock_moves = S.data.stock_moves.filter((m) => m.item_id !== row.id); }
-  S.data[t].splice(i, 1); await save(dirty);
+  S.data[t].splice(i, 1); recalc(); await save(dirty);
 }
 export async function setPrefs(p) {
   p = Object.fromEntries(Object.entries(p).filter(([k]) => k in C.DEFAULT_PREFS).map(([k, v]) => [k, typeof C.DEFAULT_PREFS[k] === 'number' ? Number(v) || 0 : String(v)]));
@@ -234,14 +259,14 @@ function fixQarSms() {
   if (S.data.meta.qarfix1) return []; S.data.meta.qarfix1 = 1; const dirty = ['meta']; const a = qarBank(); if (!a) return dirty;
   const y = new Date(Date.now() - 86400000).toISOString().slice(0, 10); const from = a.bal_date || y;
   for (const t of S.data.txns) { if (!['mail', 'sms'].includes(t.source) || t.currency !== 'QAR' || t.account || t.bal_adj || !(a.bal_date ? t.date > from : t.date >= from)) continue;
-    a.value = Math.round((a.value + (t.kind === 'in' ? t.amount : -t.amount)) * 100) / 100; t.bal_adj = a.id; t.account = a.id; dirty.push('assets', 'txns'); }
+    t.bal_adj = a.id; t.account = a.id; dirty.push('assets', 'txns'); }
   return dirty;
 }
 // one time: mail entries that came after the account's last bank balance but never moved it (before the fix above)
 function fixMailBalances() {
   if (S.data.meta.balfix1) return []; const dirty = ['meta']; S.data.meta.balfix1 = 1;
   for (const t of S.data.txns) { if (!['mail', 'sms'].includes(t.source) || !t.account || t.bal_adj) continue; const a = S.data.assets.find((x) => x.id === t.account);
-    if (!a || !a.bal_date || !(t.date > a.bal_date)) continue; a.value = Math.round((a.value + (t.kind === 'in' ? t.amount : -t.amount)) * 100) / 100; t.bal_adj = a.id; dirty.push('assets', 'txns'); }
+    if (!a || !a.bal_date || !(t.date > a.bal_date)) continue; t.bal_adj = a.id; dirty.push('assets', 'txns'); }
   return dirty;
 }
 export async function processInbox() {
@@ -271,14 +296,14 @@ export async function processInbox() {
           // mail without "Avl Bal": move the account by the amount itself (only for mails newer than the last balance the bank gave)
           let balAdj = null;
           const at = Date.parse(it.ts || '') || Date.now(); // when this SMS / mail reached the server
-          if (acc && (s.balance === null || s.balance === undefined) && (!acc.bal_date || !v.date || v.date > acc.bal_date || (v.date === acc.bal_date && acc.bal_ts && at > acc.bal_ts))) { acc.value = Math.round((acc.value + (s.kind === 'in' ? s.amount : -s.amount)) * 100) / 100; balAdj = acc.id; dirty.push('assets'); }
+          if (acc && (s.balance === null || s.balance === undefined) && (!acc.bal_date || !v.date || v.date > acc.bal_date || (v.date === acc.bal_date && acc.bal_ts && at > acc.bal_ts))) { balAdj = acc.id; dirty.push('assets'); }
           const r = await add('txns', { date: v.date, area: debt ? debt.area : acc ? acc.area : v.area, kind: s.kind, amount: s.amount, currency: s.currency, category: debt ? 'emi' : s.category, note: debt ? `EMI • ${debt.name}` : s.party, account: acc ? acc.id : 0 }, { noSave: true, source: v.id ? 'mail' : 'sms', extra: { ...(balAdj ? { bal_adj: balAdj } : {}), ext: key, ext2: tkey, last4: s.last4 || '' } }); dirty.push(...r.dirty); n++;
           if (debt) { payDebt(debt, C.toInr(s.amount, s.currency, fxNow())); debt.paid_m = C.payCycle(debt, v.date || todayQ()); dirty.push('debts'); }
           if (acc && s.balance !== null && s.balance >= 0 && (!acc.bal_date || !v.date || v.date >= acc.bal_date)) {
             // the bank sends no alert for small UPI payments (under ₹500): the gap between what we tracked and the bank's balance is those
-            if (acc.bal_ts) { const expect = acc.value + (s.kind === 'in' ? s.amount : -s.amount); const gap = Math.round((s.balance - expect) * 100) / 100;
+            if (acc.bal_ts) { recalc(); const expect = acc.value + (s.kind === 'in' ? s.amount : -s.amount); const gap = Math.round((s.balance - expect) * 100) / 100;
               if (Math.abs(gap) >= 1 && Math.abs(gap) <= 50000) { const g = await add('txns', { date: v.date || todayQ(), area: acc.area || 'personal', kind: gap < 0 ? 'out' : 'in', amount: Math.abs(gap), currency: acc.currency || s.currency, category: 'other', note: gap < 0 ? 'SMS வராத சின்ன செலவுகள் (₹500-க்கு கீழ)' : 'SMS வராத வரவு', account: acc.id }, { noSave: true, source: 'gap' }); dirty.push(...g.dirty); } }
-            acc.value = s.balance; acc.bal_date = v.date || acc.bal_date; acc.bal_ts = at; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
+            recalc(); setBase(acc, s.balance, r.row.id); acc.bal_date = v.date || acc.bal_date; acc.bal_ts = at; dirty.push('assets'); } // bank's own "Avl Bal" keeps the account exact
         } else {
           // never drop a message silently: keep it (encrypted) for the owner to review
           S.data.meta.review = [{ id: Date.now() + Math.random(), key, key2: tkey, date: v.date, text: String(v.text).slice(0, 900) }, ...(S.data.meta.review || [])].slice(0, 50);
@@ -290,7 +315,7 @@ export async function processInbox() {
           S.data.meta.lorav = v; dirty.push('meta');
           const val = Math.round((v.cash + v.bank + v.stock_value + v.receivable - v.payable) * 100) / 100;
           const a = S.data.assets.find((x) => x.name === 'Lorav business');
-          if (a) a.value = val; else pushRow('assets', { name: 'Lorav business', area: 'business', kind: 'other', value: val, currency: 'INR', note: 'auto from Lorav CFO' }, dirty);
+          if (a) setBase(a, val); else pushRow('assets', { name: 'Lorav business', area: 'business', kind: 'other', value: val, currency: 'INR', note: 'auto from Lorav CFO' }, dirty);
           dirty.push('assets');
         }
         n++;
@@ -303,13 +328,14 @@ export async function processInbox() {
         }
         if (v.fund > 0) {
           const a = S.data.assets.find((x) => x.name === 'Dhan' && x.kind === 'trading_capital');
-          if (a) a.value = v.fund; else pushRow('assets', { name: 'Dhan', area: 'trading', kind: 'trading_capital', value: v.fund, currency: 'INR', note: 'auto' }, dirty);
+          if (a) setBase(a, v.fund); else pushRow('assets', { name: 'Dhan', area: 'trading', kind: 'trading_capital', value: v.fund, currency: 'INR', note: 'auto' }, dirty);
           dirty.push('assets');
         }
       }
       done.push(it.id);
     } catch (e) { console.log('inbox item', it.id, e); S.data.meta.review = [{ id: Date.now() + Math.random(), date: todayQ(), text: '⚠️ படிக்க முடியல (' + (e.message || e) + ')' }, ...(S.data.meta.review || [])].slice(0, 50); dirty.push('meta'); done.push(it.id); }
   }
+  if (recalc()) dirty.push('assets', 'items');
   if (dirty.length) await save(dirty);
   if (done.length) await api('/inbox/done', { method: 'POST', body: { ids: done } });
   return n;
@@ -365,7 +391,7 @@ export async function ensureAccount(id, { name, last4, currency = 'INR', area = 
 export async function setAccountBalance(id, balance, date) {
   const a = S.data.assets.find((x) => x.id === id); if (!a) return;
   if (a.bal_date && date && date < a.bal_date) return;
-  a.value = balance; a.bal_date = date || a.bal_date; a.bal_ts = Date.now(); await save(['assets']);
+  setBase(a, balance); a.bal_date = date || a.bal_date; a.bal_ts = Date.now(); await save(['assets']);
 }
 
 // ---------- encrypted backup (file stays encrypted; only your Face ID / password can open it) ----------
@@ -389,7 +415,7 @@ export async function dismissReview(id) { S.data.meta.review = (S.data.meta.revi
 export async function freshStart(balances) {
   const maxId = S.data.txns.reduce((m, t) => Math.max(m, t.id), 0); const d = todayQ();
   S.data.meta.fresh = { id: maxId, date: d, at: Date.now(), prev: S.data.meta.fresh || null };
-  for (const b of balances) { const a = S.data.assets.find((x) => x.id === b.id); if (a && Number.isFinite(b.value)) { a.value = b.value; a.bal_date = d; a.bal_ts = Date.now(); } }
+  for (const b of balances) { const a = S.data.assets.find((x) => x.id === b.id); if (a && Number.isFinite(b.value)) { setBase(a, b.value); a.bal_date = d; a.bal_ts = Date.now(); } }
   await save(['meta', 'assets']);
 }
 export async function undoFresh() { S.data.meta.fresh = S.data.meta.fresh?.prev || null; await save(['meta']); }
@@ -410,8 +436,8 @@ export async function markPaid(kind, id, { account, amount, date, note }) {
     row = { date, area: 'personal', kind: u.kind === 'receivable' ? 'in' : 'out', amount: amt, currency: cur, category: u.kind === 'receivable' ? 'received' : 'due', note: note || u.party, account: a ? a.id : 0 };
   }
   row = clean('txns', row); row.amount_inr = C.toInr(row.amount, row.currency, fxNow()); row.source = 'manual';
-  if (a) { a.value = Math.round((a.value + (row.kind === 'in' ? amt : -amt)) * 100) / 100; extra.bal_adj = a.id; dirty.push('assets'); }
-  pushRow('txns', row, dirty, extra);
+  if (a) { extra.bal_adj = a.id; dirty.push('assets'); }
+  pushRow('txns', row, dirty, extra); recalc();
   await save(dirty);
 }
 // already entered from SMS / statement: only mark this month's EMI as paid (balance not touched again)
